@@ -36,3 +36,4 @@ fs.writeFileSync(
           .join(""),
     ),
 );
+fs.mkdirSync("docs",{recursive:true});fs.copyFileSync("../Om-Shakthi.html","docs/index.html");
