@@ -43,3 +43,32 @@ take({ ...transfer, confirmed: true });
 assert.throws(() => take({ ...transfer, confirmed: true }));
 payments.payment = { status: "Disabled" };
 assert.throws(() => take({ ...transfer, confirmed: true, reference: "TX02" }));
+
+const payroll = initial();
+function postSalary(action, data) {
+  const draft = structuredClone(payroll);
+  change(draft, { action, data, version: draft.version });
+  Object.assign(payroll, draft);
+}
+const day = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+payroll.salaries = [1, 2, 3].map((id) => ({
+  id,
+  employee: "E" + id,
+  period: "2026-01",
+  amount: 300,
+  status: "Paid",
+  paid_on: day,
+}));
+postSalary("Expense", { amount: 300, mode: "Cash", category: "Salary" });
+postSalary("linkSalary", { id: 1, receipt: 101 });
+assert.equal(payroll.records.length, 1);
+assert.throws(() => postSalary("postSalary", { id: 1, mode: "Cash" }));
+postSalary("postSalary", { id: 2, mode: "Bank" });
+assert.equal(payroll.records[0].salary_id, 2);
+postSalary("cancel", { id: payroll.records[0].id, reason: "Correction" });
+assert.equal(payroll.salaries[1].status, "Approved");
+postSalary("paid", { id: 2, mode: "Cash" });
+postSalary("close", { counted: 0 });
+assert.equal(payroll.closings[0].expected, -600);
+assert.throws(() => postSalary("postSalary", { id: 3, mode: "Cash" }));
+console.log("Salary expense checks passed");

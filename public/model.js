@@ -129,14 +129,50 @@ function change(
           status: "Pending",
         });
     }
-  } else if (a === "approve" || a === "paid") {
+  } else if (a === "approve") {
     const row = s.salaries.find((x) => x.id === d.id);
-    check(row && row.status === (a === "approve" ? "Pending" : "Approved"));
-    row.status = a === "approve" ? "Approved" : "Paid";
-    if (a === "approve") row.approver = user;
-    else row.paid_on = date;
-  } else if (["Bill", "Donation", "Expense", "Balance"].includes(a)) {
-    if (mode === "UPI" && a !== "Expense") {
+    check(row?.status === "Pending");
+    row.status = "Approved";
+    row.approver = user;
+  } else if (a === "linkSalary") {
+    const row = s.salaries.find((x) => x.id === d.id);
+    const receipt = s.records.find((x) => x.id === d.receipt);
+    check(
+      row?.status === "Paid" &&
+        !s.records.some((x) => x.salary_id === row.id && !x.reason),
+    );
+    check(
+      receipt?.type === "Expense" &&
+        !receipt.salary_id &&
+        !receipt.reason &&
+        receipt.amount === row.amount &&
+        receipt.date === row.paid_on,
+      "Choose an unlinked expense on the payment date for the same amount.",
+    );
+    receipt.salary_id = row.id;
+  } else if (
+    ["Bill", "Donation", "Expense", "Balance", "paid", "postSalary"].includes(a)
+  ) {
+    const payroll = a === "paid" || a === "postSalary";
+    const salary = payroll ? s.salaries.find((x) => x.id === d.id) : null;
+    if (payroll) {
+      check(
+        salary?.status === (a === "paid" ? "Approved" : "Paid") &&
+          !s.records.some((x) => x.salary_id === salary.id && !x.reason),
+        "Salary already posted or not approved.",
+      );
+      if (a === "postSalary") date = salary.paid_on;
+      check(date, "Missing payment date");
+      d = {
+        id: salary.id,
+        mode,
+        amount: salary.amount,
+        name: salary.employee,
+        category: "Staff salary · " + salary.period,
+        salary_id: salary.id,
+      };
+    } else delete d.salary_id;
+    if (mode === "UPI" && a !== "Expense" && !payroll) {
       check(s.payment?.status !== "Disabled", "UPI is disabled");
       check(
         d.confirmed === true &&
@@ -162,7 +198,7 @@ function change(
       stamp,
       user,
       id,
-      type: a,
+      type: payroll ? "Expense" : a,
       number:
         s.settings.prefix + "-" + String(s.records.length + 1).padStart(5, "0"),
       settings: s.settings,
@@ -199,6 +235,10 @@ function change(
       r.name = b.name;
       r.category = b.service;
     } else r.amount = amount(d.amount);
+    if (payroll) {
+      salary.status = "Paid";
+      salary.paid_on = date;
+    }
     s.records.unshift(r);
   } else if (a === "cancel") {
     let r = s.records.find((x) => x.id === d.id);
@@ -209,6 +249,12 @@ function change(
         !s.closings.some((c) => c.date === r.date),
       "Closed days cannot be changed",
     );
+    if (r.salary_id) {
+      const salary = s.salaries.find((x) => x.id === r.salary_id);
+      check(salary?.status === "Paid");
+      salary.status = "Approved";
+      salary.paid_on = null;
+    }
     r.reason = d.reason;
     if (r.type === "Balance")
       s.bookings.find((b) => b.id === r.booking).paid -= r.amount;

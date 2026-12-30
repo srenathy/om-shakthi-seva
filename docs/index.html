@@ -1059,14 +1059,50 @@ function change(
           status: "Pending",
         });
     }
-  } else if (a === "approve" || a === "paid") {
+  } else if (a === "approve") {
     const row = s.salaries.find((x) => x.id === d.id);
-    check(row && row.status === (a === "approve" ? "Pending" : "Approved"));
-    row.status = a === "approve" ? "Approved" : "Paid";
-    if (a === "approve") row.approver = user;
-    else row.paid_on = date;
-  } else if (["Bill", "Donation", "Expense", "Balance"].includes(a)) {
-    if (mode === "UPI" && a !== "Expense") {
+    check(row?.status === "Pending");
+    row.status = "Approved";
+    row.approver = user;
+  } else if (a === "linkSalary") {
+    const row = s.salaries.find((x) => x.id === d.id);
+    const receipt = s.records.find((x) => x.id === d.receipt);
+    check(
+      row?.status === "Paid" &&
+        !s.records.some((x) => x.salary_id === row.id && !x.reason),
+    );
+    check(
+      receipt?.type === "Expense" &&
+        !receipt.salary_id &&
+        !receipt.reason &&
+        receipt.amount === row.amount &&
+        receipt.date === row.paid_on,
+      "Choose an unlinked expense on the payment date for the same amount.",
+    );
+    receipt.salary_id = row.id;
+  } else if (
+    ["Bill", "Donation", "Expense", "Balance", "paid", "postSalary"].includes(a)
+  ) {
+    const payroll = a === "paid" || a === "postSalary";
+    const salary = payroll ? s.salaries.find((x) => x.id === d.id) : null;
+    if (payroll) {
+      check(
+        salary?.status === (a === "paid" ? "Approved" : "Paid") &&
+          !s.records.some((x) => x.salary_id === salary.id && !x.reason),
+        "Salary already posted or not approved.",
+      );
+      if (a === "postSalary") date = salary.paid_on;
+      check(date, "Missing payment date");
+      d = {
+        id: salary.id,
+        mode,
+        amount: salary.amount,
+        name: salary.employee,
+        category: "Staff salary · " + salary.period,
+        salary_id: salary.id,
+      };
+    } else delete d.salary_id;
+    if (mode === "UPI" && a !== "Expense" && !payroll) {
       check(s.payment?.status !== "Disabled", "UPI is disabled");
       check(
         d.confirmed === true &&
@@ -1092,7 +1128,7 @@ function change(
       stamp,
       user,
       id,
-      type: a,
+      type: payroll ? "Expense" : a,
       number:
         s.settings.prefix + "-" + String(s.records.length + 1).padStart(5, "0"),
       settings: s.settings,
@@ -1129,6 +1165,10 @@ function change(
       r.name = b.name;
       r.category = b.service;
     } else r.amount = amount(d.amount);
+    if (payroll) {
+      salary.status = "Paid";
+      salary.paid_on = date;
+    }
     s.records.unshift(r);
   } else if (a === "cancel") {
     let r = s.records.find((x) => x.id === d.id);
@@ -1139,6 +1179,12 @@ function change(
         !s.closings.some((c) => c.date === r.date),
       "Closed days cannot be changed",
     );
+    if (r.salary_id) {
+      const salary = s.salaries.find((x) => x.id === r.salary_id);
+      check(salary?.status === "Paid");
+      salary.status = "Approved";
+      salary.paid_on = null;
+    }
     r.reason = d.reason;
     if (r.type === "Balance")
       s.bookings.find((b) => b.id === r.booking).paid -= r.amount;
@@ -2098,7 +2144,7 @@ function staffPage() {
     );
   else
     body =
-      "<p>Salary records track approvals and payments. Record the actual payout separately in Expenses.</p>" +
+      "<p>Mark paid automatically adds the salary to Expenses. Do not enter it again.</p>" +
       table(
         [
           "Staff member",
@@ -2144,27 +2190,114 @@ function employeeLabel(name) {
   const full = staff.find((x) => x.name === name)?.profile?.fullname;
   return esc(full ? full + " · " + name : name);
 }
-function salaryStep(id, paid) {
+function salaryStep(id, paid, legacy = false) {
   const row = s.salaries.find((x) => x.id === id);
-  modal(
-    paid ? "Confirm salary payment" : "Approve salary",
+  const detail =
     '<p class="work-note">' +
-      employeeLabel(row.employee) +
-      " · " +
-      esc(row.period) +
-      " · " +
-      money(row.amount) +
-      "</p><p>" +
-      (paid
-        ? "Confirm that this salary has already been paid. This action records the status only."
-        : "Approval locks this salary amount.") +
-      "</p><br>" +
-      btn(
-        paid ? "Confirm paid" : "Confirm approval",
-        "run('" + (paid ? "paid" : "approve") + "',{id:" + id + "})",
-        "primary full",
-      ),
+    employeeLabel(row.employee) +
+    " · " +
+    esc(row.period) +
+    " · " +
+    money(row.amount) +
+    "</p>";
+  if (!paid)
+    return modal(
+      "Approve salary",
+      detail +
+        "<p>Approval locks this salary amount.</p><br>" +
+        btn(
+          "Confirm approval",
+          "run('approve',{id:" + id + "})",
+          "primary full",
+        ),
+    );
+  const choices = legacy
+    ? s.records.filter(
+        (r) =>
+          r.type === "Expense" &&
+          !r.salary_id &&
+          !r.reason &&
+          r.amount === row.amount &&
+          r.date === row.paid_on,
+      )
+    : [];
+  const closed = s.closings.some(
+    (c) => c.date === (legacy ? row.paid_on : today()),
   );
+  const fields = [];
+  if (choices.length)
+    fields.push([
+      "receipt",
+      "Existing expense",
+      [
+        ...choices.map((r) => [
+          r.id,
+          r.number +
+            " · " +
+            (r.name || "—") +
+            " · " +
+            r.category +
+            " · " +
+            r.mode,
+        ]),
+        ...(!closed ? [["new", "Create a separate expense"]] : []),
+      ],
+    ]);
+  if (!closed) fields.push(["mode", "Payment method", modes, 1]);
+  if (!fields.length)
+    return modal(
+      "Day closed",
+      detail +
+        "<p>This payment date is closed. No matching expense is available to link. The closed totals have been preserved.</p>",
+    );
+  form(
+    legacy ? "Review salary expense" : "Confirm salary payment",
+    fields,
+    {},
+    async (d) => {
+      const link = d.receipt && d.receipt !== "new";
+      if (
+        await run(
+          link ? "linkSalary" : legacy ? "postSalary" : "paid",
+          link ? { id, receipt: Number(d.receipt) } : { id, mode: d.mode },
+        )
+      ) {
+        const note = document.createElement("div");
+        note.className = "work-note spread";
+        note.setAttribute("role", "status");
+        note.innerHTML =
+          money(row.amount) +
+          " salary recorded in Expenses." +
+          btn("View expenses", "go(6)", "link");
+        $(".wrap .toolbar").after(note);
+      }
+    },
+    legacy ? "Save expense" : "Confirm paid",
+  );
+  const f = $("form");
+  f.insertAdjacentHTML(
+    "afterbegin",
+    detail +
+      "<p>" +
+      (legacy
+        ? "Link a matching manual entry or create the missing expense on " +
+          esc(row.paid_on) +
+          "."
+        : "Confirm the salary was paid. This adds an expense today and does not transfer funds.") +
+      "</p>",
+  );
+  if (choices.length) {
+    const select = f.elements.receipt;
+    select.onchange = () => {
+      const link = select.value !== "new";
+      if (f.elements.mode)
+        f.elements.mode.closest("label").style.display = link ? "none" : "grid";
+      f.querySelector(".primary").textContent = link
+        ? "Link existing expense"
+        : "Create expense";
+    };
+    select.onchange();
+  }
 }
 function staffForm(i, resume) {
   const x = staff[i],
@@ -2589,13 +2722,40 @@ function other() {
         actions += btn("+ New " + type.toLowerCase(), "entry()", "primary");
       }
     }
+    if (page === 6) {
+      const missing = (s.salaries || []).filter(
+        (x) =>
+          x.status === "Paid" &&
+          !rows.some((r) => r.salary_id === x.id && !r.reason),
+      );
+      h +=
+        "<h2>Recorded expenses · " +
+        money(sum(rows.filter((r) => !r.reason))) +
+        "</h2>";
+      if (missing.length)
+        h +=
+          '<div class="work-note"><h3>Paid salaries awaiting review · ' +
+          money(sum(missing)) +
+          "</h3><p>These earlier salaries are excluded from the total until you link or create an expense.</p>" +
+          table(
+            ["Staff", "Month", "Paid on", "Amount", ""],
+            missing.map((x) => [
+              employeeLabel(x.employee),
+              esc(x.period),
+              esc(x.paid_on),
+              money(x.amount),
+              btn("Review", "salaryStep(" + x.id + ",true,true)"),
+            ]),
+          ) +
+          "</div>";
+    }
     h += table(
       ["Receipt", "Date", "Type", "Name", "Payment", "Amount", ""],
       rows.map((r) => [
         esc(r.number),
         r.date,
-        r.type,
-        esc(r.name || "—"),
+        r.salary_id ? esc(r.category || "Staff salary") : r.type,
+        r.salary_id ? employeeLabel(r.name) : esc(r.name || "—"),
         r.reason ? "Cancelled" : esc(r.mode),
         money(r.amount),
         btn("View", "receipt(" + r.id + ")"),

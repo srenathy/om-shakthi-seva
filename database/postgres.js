@@ -132,16 +132,32 @@ async function state(req, u) {
         true,
       );
     if (a === "close") await save(c, "day_closings", s.closings[0]);
+    if (a === "linkSalary")
+      await c.query("UPDATE receipts SET salary_id=$1 WHERE id=$2", [
+        d.id,
+        d.receipt,
+      ]);
     if (a === "cancel") {
       const r = s.records.find((x) => x.id === d.id);
       await c.query("UPDATE receipts SET reason=$1 WHERE id=$2", [
         r.reason,
         r.id,
       ]);
+      if (r.salary_id)
+        await save(
+          c,
+          "salaries",
+          s.salaries.find((x) => x.id === r.salary_id),
+          true,
+        );
       if (r.booking)
         await c.query("UPDATE bookings SET paid=0 WHERE id=$1", [r.booking]);
     }
-    if (["Bill", "Balance", "Donation", "Expense"].includes(a)) {
+    if (
+      ["Bill", "Balance", "Donation", "Expense", "paid", "postSalary"].includes(
+        a,
+      )
+    ) {
       const { items, ...r } = s.records[0];
       await save(c, "receipts", { ...r, dateOfPooja: r.dateOfPooja || null });
       for (const [i, item] of items.entries())

@@ -90,4 +90,7 @@ CREATE TABLE IF NOT EXISTS salaries(
  status text NOT NULL CHECK(status IN ('Pending','Approved','Paid')),
  approver text REFERENCES staff(name), paid_on date, UNIQUE(employee,period)
 );
+ALTER TABLE receipts ADD COLUMN IF NOT EXISTS salary_id integer REFERENCES salaries(id);
+CREATE UNIQUE INDEX IF NOT EXISTS active_salary_expense ON receipts(salary_id)
+  WHERE salary_id IS NOT NULL AND reason='';
 COMMIT;

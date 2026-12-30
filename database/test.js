@@ -90,7 +90,10 @@ async function test() {
     });
     await ok("salaries", { ...pay.salaries[0], amount: 150 });
     await ok("approve", { id: pay.salaries[0].id });
-    await ok("paid", { id: pay.salaries[0].id });
+    await ok("paid", { id: pay.salaries[0].id, mode: "Bank" });
+    assert.ok(
+      (await post("paid", { id: pay.salaries[0].id, mode: "Bank" })).error,
+    );
     await ok("payment", {
       merchant: "Temple",
       bank: "Test",
@@ -99,6 +102,9 @@ async function test() {
       image: "data:image/png;base64,AA==",
     });
     const loaded = await ok("read");
+    assert.equal(loaded.records[0].salary_id, pay.salaries[0].id);
+    assert.equal(loaded.records[0].amount, 150);
+    assert.equal(loaded.records[0].type, "Expense");
     assert.equal(loaded.payment.upi, "sample@test");
     assert.equal(loaded.salaries[1].status, "Paid");
     assert.equal(loaded.attendance[0].status, "Leave");
@@ -150,7 +156,7 @@ async function test() {
     assert.equal(
       (await c.query("SELECT sum(net_inr) net FROM temple.daily_totals"))
         .rows[0].net,
-      "125",
+      "-25",
     );
     console.log("PostgreSQL integration passed");
   } finally {
