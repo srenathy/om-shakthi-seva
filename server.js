@@ -2,7 +2,7 @@ const express = require("express"),
   app = express(),
   { DatabaseSync } = require("node:sqlite"),
   crypto = require("node:crypto"),
-  { initial, change, check } = require("./public/model");
+  { initial, change, check, roles, profile } = require("./public/model");
 const pg = process.env.DATABASE_URL ? require("./database/postgres") : null;
 const db = pg ? null : new DatabaseSync(process.env.DB || "temple.db"),
   sessions = new Map();
@@ -10,11 +10,23 @@ if (db)
   db.exec(
     "CREATE TABLE IF NOT EXISTS state(data TEXT); CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY,role TEXT,salt TEXT,hash TEXT)",
   );
+if (
+  db &&
+  !db
+    .prepare("PRAGMA table_info(users)")
+    .all()
+    .some((x) => x.name === "profile")
+)
+  db.exec("ALTER TABLE users ADD COLUMN profile TEXT");
+const findUser = async (name) => {
+  if (pg) return pg.user(name);
+  const row = db.prepare("SELECT * FROM users WHERE name=?").get(name);
+  if (row) row.profile = JSON.parse(row.profile || "{}");
+  return row;
+};
 function credentials(name, password, role) {
   check(
-    name?.trim() &&
-      password?.length >= 10 &&
-      ["Admin", "Cashier"].includes(role),
+    name?.trim() && password?.length >= 10 && roles.includes(role),
     "Use a name and at least 10 password characters",
   );
   let salt = crypto.randomUUID();
@@ -27,8 +39,10 @@ function credentials(name, password, role) {
 }
 function add(name, password, role) {
   const record = credentials(name, password, role);
-  if (pg) return pg.add(record);
-  db.prepare("INSERT INTO users VALUES(?,?,?,?)").run(...Object.values(record));
+
+  db.prepare("INSERT INTO users(name,role,salt,hash) VALUES(?,?,?,?)").run(
+    ...Object.values(record),
+  );
 }
 const read = () => JSON.parse(db.prepare("SELECT data FROM state").get().data);
 if (db && !db.prepare("SELECT * FROM users").get()) {
@@ -62,11 +76,10 @@ app.post(
         key = q.headers.cookie?.match(/(?:^|; )temple=([^;]+)/)?.[1],
         u = sessions.get(key);
       if (action === "login") {
-        let row = pg
-          ? await pg.user(data.name)
-          : db.prepare("SELECT * FROM users WHERE name=?").get(data.name);
+        let row = await findUser(data.name);
         check(
           row &&
+            row.profile?.status !== "Inactive" &&
             crypto.timingSafeEqual(
               Buffer.from(row.hash, "hex"),
               crypto.scryptSync(data.password, row.salt, 64),
@@ -87,7 +100,39 @@ app.post(
       let s;
       if (action === "staff") {
         check(u.role === "Admin");
-        await add(data.name, data.password, data.role);
+        const info = profile(data),
+          old = await findUser(data.name);
+        check(
+          !!old === !!data.edit,
+          "Check username. This account may already exist.",
+        );
+        check(
+          data.name !== u.name ||
+            (data.role === "Admin" && data.status !== "Inactive"),
+          "Keep your own admin account active",
+        );
+        const record = {
+          ...(old && !data.password
+            ? old
+            : credentials(data.name, data.password, data.role)),
+          ...info,
+        };
+        if (pg) await pg.saveUser(record, !!old);
+        else
+          db.prepare(
+            old
+              ? "UPDATE users SET role=?,salt=?,hash=?,profile=? WHERE name=?"
+              : "INSERT INTO users(role,salt,hash,profile,name) VALUES(?,?,?,?,?)",
+          ).run(
+            record.role,
+            record.salt,
+            record.hash,
+            JSON.stringify(info.profile),
+            record.name,
+          );
+        for (const [token, session] of sessions)
+          if (session.name === data.name && token !== key)
+            sessions.delete(token);
       }
       s = pg ? await pg.state(q.body, u) : read();
       if (db && !["login", "read", "staff"].includes(action)) {
@@ -99,16 +144,36 @@ app.post(
         s.audit = [];
         s.closings = [];
       }
-      r.json({
-        s,
-        u,
-        staff:
-          u.role === "Admin"
-            ? pg
-              ? await pg.staff()
-              : db.prepare("SELECT name,role FROM users").all()
-            : [],
-      });
+      if (u.role !== "Admin") {
+        s.audit = [];
+        s.attendance = [];
+        if (u.role !== "Manager") s.salaries = [];
+        if (u.role === "Priest") {
+          s.records = [];
+          s.closings = [];
+          s.people = [];
+          delete s.payment;
+          s.bookings = s.bookings.map(
+            ({ name, service, date, time, status }) => ({
+              name,
+              service,
+              date,
+              time,
+              status,
+            }),
+          );
+        }
+      }
+      const staff =
+        u.role !== "Admin"
+          ? []
+          : pg
+            ? await pg.staff()
+            : db
+                .prepare("SELECT name,role,profile FROM users ORDER BY name")
+                .all()
+                .map((x) => ({ ...x, profile: JSON.parse(x.profile || "{}") }));
+      r.json({ s, u, staff });
     } catch (e) {
       r.json({
         error:

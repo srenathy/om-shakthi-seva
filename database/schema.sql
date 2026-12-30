@@ -73,4 +73,21 @@ SELECT date, mode, sum(CASE WHEN type='Expense' THEN -amount ELSE amount END) AS
        sum(CASE WHEN type='Donation' THEN amount ELSE 0 END) AS donations_inr,
        sum(CASE WHEN type='Expense' THEN amount ELSE 0 END) AS expenses_inr
 FROM receipts WHERE reason='' GROUP BY date,mode;
+ALTER TABLE staff DROP CONSTRAINT IF EXISTS staff_role_check;
+ALTER TABLE staff ADD CONSTRAINT staff_role_check CHECK(role IN ('Admin','Cashier','Manager','Priest','Accountant'));
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS profile jsonb;
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS payment jsonb;
+ALTER TABLE receipts ADD COLUMN IF NOT EXISTS reference text;
+ALTER TABLE receipts ADD COLUMN IF NOT EXISTS confirmed boolean;
+CREATE UNIQUE INDEX IF NOT EXISTS active_upi_reference ON receipts(reference) WHERE reason='';
+CREATE TABLE IF NOT EXISTS attendance(
+ id integer PRIMARY KEY, employee text NOT NULL REFERENCES staff(name),
+ period date NOT NULL, status text NOT NULL, UNIQUE(employee,period)
+);
+CREATE TABLE IF NOT EXISTS salaries(
+ id integer PRIMARY KEY, employee text NOT NULL REFERENCES staff(name),
+ period text NOT NULL, amount integer NOT NULL CHECK(amount>0),
+ status text NOT NULL CHECK(status IN ('Pending','Approved','Paid')),
+ approver text REFERENCES staff(name), paid_on date, UNIQUE(employee,period)
+);
 COMMIT;

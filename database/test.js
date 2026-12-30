@@ -62,6 +62,35 @@ async function test() {
     let s = await ok("login", { name: "admin", password });
     assert.equal(s.services.length, 9);
     await ok("staff", { name: "cashier", role: "Cashier", password });
+    await ok("staff", {
+      name: "cashier",
+      edit: true,
+      role: "Cashier",
+      fullname: "Sample",
+    });
+    await ok("attendance", {
+      employee: "cashier",
+      period: "2026-01-10",
+      status: "Present",
+    });
+    const pay = await ok("salaries", {
+      employee: "cashier",
+      period: "2026-01",
+      amount: 100,
+    });
+    await ok("approve", { id: pay.salaries[0].id });
+    await ok("paid", { id: pay.salaries[0].id });
+    await ok("payment", {
+      merchant: "Temple",
+      bank: "Test",
+      upi: "sample@test",
+      status: "Enabled",
+      image: "data:image/png;base64,AA==",
+    });
+    const loaded = await ok("read");
+    assert.equal(loaded.payment.upi, "sample@test");
+    assert.equal(loaded.salaries[0].status, "Paid");
+    assert.equal(loaded.attendance[0].status, "Present");
     await ok("people", { name: "Sample", phone: "000" });
     let bill = {
       mode: "Cash",
@@ -82,7 +111,12 @@ async function test() {
       service: "Archana",
       price: 75,
     });
-    await ok("Balance", { booking: s.bookings[0].id, mode: "UPI" });
+    await ok("Balance", {
+      booking: s.bookings[0].id,
+      mode: "UPI",
+      confirmed: true,
+      reference: "TEST01",
+    });
     s = await ok("read");
     assert.equal(s.bookings[0].paid, 75);
     assert.equal(s.records[1].items[0].price, 50);

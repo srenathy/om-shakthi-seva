@@ -53,7 +53,11 @@ function change(
 ) {
   check(s.version === version, "Records changed. Refresh and try again.");
   check(
-    role === "Admin" || ["Bill", "Donation", "people", "bookings"].includes(a),
+    role === "Admin" ||
+      (role === "Cashier" &&
+        ["Bill", "Donation", "Balance", "people", "bookings"].includes(a)) ||
+      (role === "Accountant" && a === "Expense") ||
+      (role === "Manager" && a === "approve"),
     "Administrator access required",
   );
   let date = today(),
@@ -67,7 +71,69 @@ function change(
     );
     return +n;
   };
-  if (["Bill", "Donation", "Expense", "Balance"].includes(a)) {
+
+  s.attendance ??= [];
+  s.salaries ??= [];
+  if (a === "payment") {
+    check(["Enabled", "Disabled"].includes(d.status));
+    check(!d.image || /^data:image\/(png|jpeg);base64,/.test(d.image));
+    check(
+      d.status === "Disabled" ||
+        (d.merchant?.trim() && d.upi?.includes("@") && d.image),
+      "Enter merchant name, UPI ID and upload the QR image",
+    );
+    s.payment = d;
+  } else if (a === "attendance" || a === "salaries") {
+    check(d.employee && d.period);
+    const list = s[a],
+      old = list.find(
+        (x) => x.employee === d.employee && x.period === d.period,
+      );
+    if (a === "attendance") {
+      check(["Present", "Absent", "Leave", "Half day"].includes(d.status));
+      const row = {
+        id: old?.id ?? id,
+        employee: d.employee,
+        period: d.period,
+        status: d.status,
+      };
+      if (old) Object.assign(old, row);
+      else list.unshift(row);
+    } else {
+      check(!old, "Salary already recorded for this month");
+      list.unshift({
+        id,
+        employee: d.employee,
+        period: d.period,
+        amount: amount(d.amount),
+        status: "Pending",
+      });
+    }
+  } else if (a === "approve" || a === "paid") {
+    const row = s.salaries.find((x) => x.id === d.id);
+    check(row && row.status === (a === "approve" ? "Pending" : "Approved"));
+    row.status = a === "approve" ? "Approved" : "Paid";
+    if (a === "approve") row.approver = user;
+    else row.paid_on = date;
+  } else if (["Bill", "Donation", "Expense", "Balance"].includes(a)) {
+    if (mode === "UPI" && a !== "Expense") {
+      check(s.payment?.status !== "Disabled", "UPI is disabled");
+      check(
+        d.confirmed === true &&
+          typeof d.reference === "string" &&
+          d.reference.trim(),
+        "Verify receipt and enter the UPI transaction ID",
+      );
+      d.reference = d.reference.trim().toUpperCase();
+      check(
+        !s.records.some((r) => !r.reason && r.reference === d.reference),
+        "Transaction ID already used",
+      );
+    } else {
+      delete d.reference;
+      delete d.confirmed;
+    }
+
     check(!s.closings.some((c) => c.date === date), "Day already closed");
     check(["Cash", "UPI", "Card", "Bank"].includes(mode));
     let r = {
@@ -134,7 +200,9 @@ function change(
     s.closings.unshift({ date, user, expected, counted: +d.counted });
   } else if (a === "settings") {
     check(d.name && d.prefix);
-    s.settings = d;
+    s.settings = Object.fromEntries(
+      ["name", "prefix", "address", "phone", "paper"].map((k) => [k, d[k]]),
+    );
   } else if (["services", "deities", "bookings", "people"].includes(a)) {
     check(d.name?.trim());
     let old = s[a].find((x) => x.id === d.id);
@@ -153,4 +221,23 @@ function change(
   s.audit.unshift({ stamp, user, action: a, target: d.id ?? id });
   return s;
 }
-if (typeof module !== "undefined") module.exports = { initial, change, check };
+const roles = ["Cashier", "Accountant", "Priest", "Manager", "Admin"];
+function profile(d) {
+  check(roles.includes(d.role) && d.name?.trim(), "Enter username and role");
+  const info = {};
+  for (const key of [
+    "fullname",
+    "phone",
+    "email",
+    "address",
+    "designation",
+    "joined",
+    "salary",
+    "status",
+    "image",
+  ])
+    if (typeof d[key] === "string") info[key] = d[key];
+  return { name: d.name, role: d.role, profile: info };
+}
+if (typeof module !== "undefined")
+  module.exports = { initial, change, check, roles, profile };

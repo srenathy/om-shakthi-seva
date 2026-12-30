@@ -84,13 +84,20 @@ async function run(action = "read", data = {}) {
     if (demo) {
       let current =
         JSON.parse(localStorage.getItem("om-demo") || "null") || initial();
-      if (action !== "read") {
+      if (action === "staff") {
+        const list = (current.staff ??= []);
+        const old = list.find((x) => x.name === data.name);
+        check(!!old === !!data.edit, "Check staff ID. It must be unique.");
+        if (old) Object.assign(old, profile(data));
+        else list.push(profile(data));
+        localStorage.setItem("om-demo", JSON.stringify(current));
+      } else if (action !== "read") {
         change(current, req);
         localStorage.setItem("om-demo", JSON.stringify(current));
       }
       s = current;
       u = { name: "Demo", role: "Admin" };
-      staff = [];
+      staff = current.staff || [];
     } else {
       let res = await (
         await fetch("/api", {
@@ -134,7 +141,7 @@ dlg.oncancel = (e) => {
   if (!u) e.preventDefault();
 };
 function go(i) {
-  page = i;
+  page = i === 0 && !allowed(i) ? (u.role === "Priest" ? 4 : 1) : i;
   window.scrollTo(0, 0);
   render();
 }
@@ -219,7 +226,7 @@ function render() {
     btn(icon("images") + "Slideshow", "go(-1)") +
     names
       .map((n, i) =>
-        u.role !== "Admin" && i >= 6
+        !allowed(i)
           ? ""
           : ({
               0: "<small>COUNTER</small>",
@@ -254,6 +261,7 @@ function render() {
     "</b><br><small>" +
     u.role +
     '</small></div></div></header><div class="wrap"></div></main>';
+  if (s.payment?.status === "Disabled" && mode === "UPI") mode = "Cash";
   if (page === 0) billing();
   else other();
   icons();
@@ -386,14 +394,17 @@ function basket() {
     '</b></div><br><h3>Payment method</h3><div class="modes">' +
     modes
       .map((m, i) =>
-        btn(
-          icon(["banknote", "qr-code", "credit-card", "landmark"][i]) + m,
-          "mode=modes[" + i + "];basket()",
-          mode === m ? "selected" : "",
-        ),
+        m === "UPI" && s.payment?.status === "Disabled"
+          ? ""
+          : btn(
+              icon(["banknote", "qr-code", "credit-card", "landmark"][i]) + m,
+              "mode=modes[" + i + "];basket()",
+              mode === m ? "selected" : "",
+            ),
       )
       .join("") +
     "</div>" +
+    (mode === "UPI" ? qr(total) : "") +
     btn(icon("printer") + " Save & print", "checkout(true)", "primary full") +
     '<div style="margin-top:10px">' +
     btn("Save without printing", "checkout(false)", "full") +
@@ -409,11 +420,17 @@ function basket() {
 }
 async function checkout(printing) {
   if (!cart.length) return alert("Select a pooja first");
-  if (await run("Bill", { ...person, items: cart, mode })) {
-    clearBill();
-    receipt(s.records[0].id);
-    if (printing) window.print();
-  }
+  const total = cart.reduce(
+    (n, x) => n + s.services.find((p) => p.id === x.service).price * x.qty,
+    0,
+  );
+  verifyPayment({ ...person, items: cart, mode }, total, async (d) => {
+    if (await run("Bill", d)) {
+      clearBill();
+      receipt(s.records[0].id);
+      if (printing) window.print();
+    }
+  });
 }
 function form(title, fields, old, submit, save = "Save") {
   modal(
@@ -471,10 +488,17 @@ function form(title, fields, old, submit, save = "Save") {
         try {
           let img = await createImageBitmap(d.photo),
             c = document.createElement("canvas");
-          const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+          const scale = Math.min(
+            1,
+            (title.includes("staff") ? 320 : 1600) /
+              Math.max(img.width, img.height),
+          );
           c.width = Math.max(1, Math.round(img.width * scale));
           c.height = Math.max(1, Math.round(img.height * scale));
-          c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+          const ctx = c.getContext("2d");
+          ctx.fillStyle = "white";
+          ctx.fillRect(0, 0, c.width, c.height);
+          ctx.drawImage(img, 0, 0, c.width, c.height);
           d.image = c.toDataURL("image/jpeg", 0.86);
         } catch {
           return alert("Choose a valid image");
@@ -560,6 +584,7 @@ function receipt(id) {
         .join("") +
       '<div class="spread"><b>' +
       esc(r.mode) +
+      (r.reference ? " · " + esc(r.reference) : "") +
       "</b><b>" +
       money(r.amount) +
       "</b></div>" +
@@ -596,14 +621,12 @@ const groups = {
     5: "people",
     9: "deities",
     10: "services",
-    11: "staff",
   },
   titles = {
     4: "booking",
     5: "devotee",
     9: "deity",
     10: "pooja",
-    11: "staff account",
   };
 function edit(id) {
   let group = groups[page],
@@ -637,11 +660,6 @@ function edit(id) {
       ],
       active,
     ],
-    11: [
-      name,
-      ["role", "Role", ["Cashier", "Admin"]],
-      ["password", "Password (10+ characters)", "password", 1],
-    ],
   }[page];
   form((id != null ? "Edit " : "Add ") + titles[page], fields, old, (d) => {
     if (group === "deities" && !d.image)
@@ -667,17 +685,29 @@ function entry() {
       contact[1],
       ["category", "Purpose / category", "text", 1],
       ["amount", "Amount (₹)", "number", 1],
-      pay,
+      page === 3 ? collectionModes() : pay,
     ],
     {},
     async (d) => {
-      if (await run(a, d)) receipt(s.records[0].id);
+      const done = async (x) => {
+        if (await run(a, x)) receipt(s.records[0].id);
+      };
+      if (page === 3) verifyPayment(d, d.amount, done);
+      else done(d);
     },
   );
 }
+function collectionModes() {
+  return s.payment?.status === "Disabled"
+    ? ["mode", "Payment method", modes.filter((x) => x !== "UPI")]
+    : pay;
+}
 function collect(booking) {
-  form("Collect full balance", [pay], { booking }, async (d) => {
-    if (await run("Balance", d)) receipt(s.records[0].id);
+  form("Collect full balance", [collectionModes()], { booking }, async (d) => {
+    const b = s.bookings.find((x) => x.id === booking);
+    verifyPayment(d, b.price - b.paid, async (x) => {
+      if (await run("Balance", x)) receipt(s.records[0].id);
+    });
   });
 }
 function range() {
@@ -691,7 +721,274 @@ function range() {
 function search() {
   return '<input type="search" placeholder="Search records" oninput="document.querySelectorAll(\'tbody tr\').forEach(r=>r.hidden=!r.innerText.toLowerCase().includes(this.value.toLowerCase()))">';
 }
+function allowed(i) {
+  return (
+    u.role === "Admin" ||
+    (
+      {
+        Cashier: [0, 1, 2, 3, 4, 5],
+        Priest: [4],
+        Accountant: [1, 2, 6, 7],
+        Manager: [1, 2, 7, 11],
+      }[u.role] || []
+    ).includes(i)
+  );
+}
+let staffTab = 0;
+function staffPage() {
+  const manager = u.role === "Manager";
+  const tab = manager ? 2 : staffTab;
+  const labels = ["Staff directory", "Attendance", "Salaries"];
+  const tabs = manager
+    ? ""
+    : labels
+        .map((x, i) =>
+          btn(x, "staffTab=" + i + ";render()", i === tab ? "selected" : ""),
+        )
+        .join(" ");
+  const action = manager
+    ? ""
+    : btn(
+        "+ " + ["Add staff", "Mark attendance", "Record salary"][tab],
+        tab ? "workEntry(" + tab + ")" : "staffForm()",
+        "primary",
+      );
+  let body;
+  if (!tab)
+    body = table(
+      [
+        "Staff ID / Username",
+        "Full name",
+        "Designation",
+        "Role",
+        "Phone",
+        "Status",
+        "",
+      ],
+      staff.map(({ name, role, profile: p }, i) => [
+        esc(name),
+        '<div class="row">' +
+          (p?.image ? pic(p) : "") +
+          esc(p?.fullname || name) +
+          "</div>",
+        esc(p?.designation),
+        esc(role),
+        esc(p?.phone),
+        esc(p?.status || "Active"),
+        btn("Edit", "staffForm(" + i + ")"),
+      ]),
+    );
+  else if (tab === 1)
+    body = table(
+      ["Staff ID", "Date", "Status"],
+      (s.attendance || []).map((x) => [
+        esc(x.employee),
+        esc(x.period),
+        esc(x.status),
+      ]),
+    );
+  else
+    body =
+      "<p>Salary records track approvals and payments. Record the actual payout separately in Expenses.</p>" +
+      table(
+        ["Staff ID", "Month", "Amount", "Status", "Approved by", "Paid on", ""],
+        (s.salaries || []).map((x) => [
+          esc(x.employee),
+          esc(x.period),
+          money(x.amount),
+          esc(x.status),
+          esc(x.approver),
+          esc(x.paid_on),
+          x.status === "Pending"
+            ? btn("Approve", "salaryStep(" + x.id + ",false)")
+            : !manager && x.status === "Approved"
+              ? btn("Mark paid", "salaryStep(" + x.id + ",true)")
+              : "",
+        ]),
+      );
+  $(".wrap").innerHTML =
+    '<section class="panel"><div class="spread toolbar"><div>' +
+    tabs +
+    "</div>" +
+    action +
+    "</div>" +
+    (demo
+      ? "<p>Demo records stay in this browser. Use sample details only. Logins require the server edition.</p>"
+      : "") +
+    body +
+    "</section>";
+}
+function salaryStep(id, paid) {
+  if (confirm(paid ? "Confirm this salary was paid?" : "Approve this salary?"))
+    run(paid ? "paid" : "approve", { id });
+}
+function staffForm(i) {
+  const x = staff[i],
+    edit = !!x;
+  form(
+    edit ? "Edit staff" : "Add staff",
+    [
+      ["name", "Staff ID / Username", "text", 1],
+      ["fullname", "Full name", "text", 1],
+      ["photo", "Profile photo", "file"],
+      ["phone", "Mobile number", "tel"],
+      ["email", "Email", "email"],
+      ["address", "Address"],
+      ["designation", "Designation"],
+      ["joined", "Joining date", "date"],
+      ["salary", "Monthly salary (₹)", "number"],
+      ["role", "Role", roles],
+      ["status", "Account", ["Active", "Inactive"]],
+      ...(demo
+        ? []
+        : [
+            [
+              "password",
+              edit
+                ? "New password · leave blank to keep current"
+                : "Password · at least 10 characters",
+              "password",
+              !edit,
+            ],
+          ]),
+    ],
+    { ...x?.profile, name: x?.name, role: x?.role, edit },
+    (d) => run("staff", d),
+  );
+  $("form").elements.name.readOnly = edit;
+}
+function workEntry(tab) {
+  const list = staff.filter((x) => x.profile?.status !== "Inactive");
+  if (!list.length) return alert("Add an active staff member first.");
+  const salary = tab === 2;
+  form(
+    salary ? "Record salary" : "Mark attendance",
+    [
+      [
+        "employee",
+        "Staff member",
+        list.map((x) => [
+          x.name,
+          x.profile?.fullname ? x.profile.fullname + " · " + x.name : x.name,
+        ]),
+        1,
+      ],
+      ["period", salary ? "Month" : "Date", salary ? "month" : "date", 1],
+      salary
+        ? ["amount", "Salary (₹)", "number", 1]
+        : ["status", "Attendance", ["Present", "Absent", "Leave", "Half day"]],
+    ],
+    { period: salary ? today().slice(0, 7) : today() },
+    (d) => run(salary ? "salaries" : "attendance", d),
+  );
+  const f = $("form").elements;
+  f.employee.onchange = f.period.onchange = () => {
+    if (salary)
+      f.amount.value =
+        list.find((x) => x.name === f.employee.value)?.profile?.salary || "";
+    else
+      f.status.value =
+        s.attendance?.find(
+          (x) => x.employee === f.employee.value && x.period === f.period.value,
+        )?.status || "Present";
+  };
+  f.employee.onchange();
+}
+function paymentSettings() {
+  form(
+    "Payment settings",
+    [
+      ["merchant", "Merchant name"],
+      ["upi", "UPI ID"],
+      ["bank", "Bank name"],
+      ["photo", "Upload or replace UPI QR image", "file"],
+      ["status", "UPI collections", ["Enabled", "Disabled"]],
+    ],
+    s.payment || { merchant: s.settings.name },
+    (d) => run("payment", d),
+  );
+  const f = $("form");
+  f.elements.photo.insertAdjacentHTML(
+    "afterend",
+    '<img class="qr" alt="QR preview" hidden>',
+  );
+  const img = $(".qr");
+  if (s.payment?.image) {
+    img.src = s.payment.image;
+    img.hidden = false;
+  }
+  f.elements.photo.onchange = (e) => {
+    if (e.target.files[0]) {
+      img.src = URL.createObjectURL(e.target.files[0]);
+      img.hidden = false;
+    }
+  };
+  f.insertAdjacentHTML(
+    "afterbegin",
+    "<p>Test the QR with your payment app and verify the payee before enabling it. The amount must be entered manually.</p>",
+  );
+}
+function qr(total) {
+  const p = s.payment;
+  return (
+    '<div class="scan">' +
+    (p?.image
+      ? "<b>" +
+        esc(p.merchant) +
+        '</b><img class="qr" alt="UPI payment QR code" src="' +
+        esc(p.image) +
+        '">' +
+        esc(p.upi)
+      : "No QR uploaded. Use Settings → Payment settings.") +
+    '<div class="stat">' +
+    money(total) +
+    "</div></div>"
+  );
+}
+function verifyPayment(d, total, done) {
+  if (d.mode !== "UPI") return done(d);
+  if (s.payment?.status === "Disabled") return alert("UPI is disabled");
+  form(
+    "Verify UPI payment",
+    [
+      ["reference", "UPI transaction ID / UTR", "text", 1],
+      [
+        "confirmed",
+        "I verified the credit in the temple bank account",
+        "checkbox",
+        1,
+      ],
+    ],
+    {},
+    (x) =>
+      done({
+        ...d,
+        reference: x.reference,
+        confirmed: Object.hasOwn(x, "confirmed"),
+      }),
+    "Payment received · Save",
+  );
+  $("form").insertAdjacentHTML(
+    "afterbegin",
+    qr(total) +
+      "<p>Check the amount and payee. This app cannot verify a transfer automatically.</p>",
+  );
+}
 function other() {
+  if (page === 11) return staffPage();
+  if (u.role === "Priest") {
+    $(".wrap").innerHTML =
+      '<section class="panel">' +
+      search() +
+      table(
+        ["Devotee", "Service", "Date", "Time", "Status"],
+        s.bookings.map((x) =>
+          [x.name, x.service, x.date, x.time, x.status].map(esc),
+        ),
+      ) +
+      "</section>";
+    return;
+  }
   let h = "",
     group = groups[page],
     actions = "",
@@ -702,36 +999,36 @@ function other() {
     expenses = sum(stats.filter((r) => r.type === "Expense"));
   if (group) {
     actions = search() + btn("+ Add " + titles[page], "edit()", "primary");
-    if (page === 11 && demo) {
-      actions = "<p>Staff logins are available in the server edition.</p>";
-    } else
-      h = table(
-        ["Name", "Details", "Status", ""],
-        (group === "staff" ? staff : s[group]).map((x) => [
-          esc(x.name),
-          page === 9
-            ? pic(x)
-            : page === 10
-              ? money(x.price)
-              : page === 4
-                ? esc(x.service + " · " + x.date + " " + x.time) +
-                  " · " +
-                  money(x.price)
-                : esc(x.phone || x.role),
-          esc(x.status || x.visibility || ""),
-          group === "staff"
-            ? ""
-            : btn("Edit", "edit(" + x.id + ")") +
-              (page === 4 && x.status !== "Cancelled" && !x.paid
-                ? btn("Collect", "collect(" + x.id + ")")
-                : x.paid
-                  ? " Paid"
-                  : ""),
-        ]),
-      );
+    h = table(
+      ["Name", "Details", "Status", ""],
+      s[group].map((x) => [
+        esc(x.name),
+        page === 9
+          ? pic(x)
+          : page === 10
+            ? money(x.price)
+            : page === 4
+              ? esc(x.service + " · " + x.date + " " + x.time) +
+                " · " +
+                money(x.price)
+              : esc(x.phone || x.role),
+        esc(x.status || x.visibility || ""),
+        btn("Edit", "edit(" + x.id + ")") +
+          (page === 4 && x.status !== "Cancelled" && !x.paid
+            ? btn("Collect " + money(x.price - x.paid), "collect(" + x.id + ")")
+            : x.paid
+              ? " Paid"
+              : ""),
+      ]),
+    );
   } else if (page === 12) {
     actions =
-      btn("Edit temple details", "settings()", "primary") +
+      btn("Edit temple details", "settings()") +
+      btn(
+        icon("qr-code") + " Payment settings",
+        "paymentSettings()",
+        "primary",
+      ) +
       btn("Export data", "download(false)");
     h =
       "<h2>" +
@@ -744,7 +1041,15 @@ function other() {
       esc(s.settings.prefix) +
       " &nbsp; Paper · " +
       esc(s.settings.paper) +
-      "</p><br><h2>Activity log</h2>" +
+      "</p><br><h2>UPI collections</h2><p>" +
+      esc(s.payment?.status || "Manual · QR not configured") +
+      " · " +
+      esc(s.payment?.upi) +
+      "</p>" +
+      (s.payment?.image
+        ? '<img class="qr" alt="Saved QR" src="' + esc(s.payment.image) + '">'
+        : "") +
+      "<br><h2>Activity log</h2>" +
       table(
         ["Time", "User", "Action", "Reference"],
         s.audit.map((x) => [
@@ -782,7 +1087,7 @@ function other() {
           ? "<h2>Today · " +
             today() +
             "</h2>" +
-            btn("+ New bill", "go(0)", "primary")
+            (allowed(0) ? btn("+ New bill", "go(0)", "primary") : "")
           : 'From <input type=date value="' +
             from +
             '" onchange="from=this.value;render()"> To <input type=date value="' +

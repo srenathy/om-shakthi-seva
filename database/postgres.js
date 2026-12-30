@@ -82,7 +82,10 @@ async function state(req, u) {
       (
         await c.query("SELECT to_jsonb(t) AS obj FROM (" + sql + ") t")
       ).rows.map((x) => x.obj);
-    let s = { version, settings };
+    let s = { version, settings, payment: settings.payment };
+    delete settings.payment;
+    s.attendance = await rows("SELECT * FROM attendance ORDER BY id DESC");
+    s.salaries = await rows("SELECT * FROM salaries ORDER BY id DESC");
     for (const [key, table] of Object.entries(tables))
       s[key] = await rows("SELECT * FROM " + table + " ORDER BY id");
     for (const p of s.services)
@@ -98,11 +101,34 @@ async function state(req, u) {
     await save(
       c,
       "settings",
-      { ...s.settings, version: s.version, singleton: true },
+      {
+        ...s.settings,
+        payment: s.payment,
+        version: s.version,
+        singleton: true,
+      },
       true,
     );
     if (Object.hasOwn(tables, a))
       await catalog(c, a, s[a].find((x) => x.id === d.id) || s[a].at(-1));
+    if (a === "attendance")
+      await save(
+        c,
+        "attendance",
+        s.attendance.find(
+          (x) => x.employee === d.employee && x.period === d.period,
+        ),
+        true,
+      );
+    if (["salaries", "approve", "paid"].includes(a))
+      await save(
+        c,
+        "salaries",
+        a === "salaries"
+          ? s.salaries[0]
+          : s.salaries.find((x) => x.id === d.id),
+        true,
+      );
     if (a === "close") await save(c, "day_closings", s.closings[0]);
     if (a === "cancel") {
       const r = s.records.find((x) => x.id === d.id);
@@ -130,16 +156,17 @@ async function state(req, u) {
 module.exports = {
   init,
   state,
-  add: ({ name, role, salt, hash }) =>
-    query("INSERT INTO temple.staff(name,role,salt,hash) VALUES($1,$2,$3,$4)", [
-      name,
-      role,
-      salt,
-      hash,
-    ]),
+  saveUser: ({ name, role, salt, hash, profile }, edit) =>
+    query(
+      edit
+        ? "UPDATE temple.staff SET role=$2,salt=$3,hash=$4,profile=$5 WHERE name=$1"
+        : "INSERT INTO temple.staff(name,role,salt,hash,profile) VALUES($1,$2,$3,$4,$5)",
+      [name, role, salt, hash, profile],
+    ),
   user: async (name) =>
     (await query("SELECT * FROM temple.staff WHERE name=$1", [name])).rows[0],
   staff: async () =>
-    (await query("SELECT name,role FROM temple.staff ORDER BY name")).rows,
+    (await query("SELECT name,role,profile FROM temple.staff ORDER BY name"))
+      .rows,
   end: () => pool.end(),
 };

@@ -45,6 +45,8 @@ setTimeout(async () => {
       (
         await post("Bill", {
           mode: "UPI",
+          confirmed: true,
+          reference: "TEST01",
           items: [{ service: 1, deity: 2, qty: 2 }],
         })
       ).s.records[0].amount,

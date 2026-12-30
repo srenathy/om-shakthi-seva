@@ -40,3 +40,11 @@ Use Node 24 with PostgreSQL 15 or newer. Use a dedicated empty database and a pr
 The receipts table covers bills, booking collections, donations and expenses with one payment per receipt. The daily_totals view excludes cancellations. The API locks the settings row and checks its version for each write. Use the API for financial operations so day locks and audit entries are enforced. The API reads the full ledger per operation and is intended for a small installation.
 
 Run `npm test` for the original SQLite edition. To test PostgreSQL, point `TEST_DATABASE_URL` at a separate empty disposable database and run `node database/test.js`. The test leaves sample data in that database.
+
+## Staff and UPI update
+
+Before updating an existing PostgreSQL installation, back up the database and run `node database/setup.js` with the database owner's connection. Restart the server with the updated code. SQLite adds the profile column on startup.
+
+In Billing & admin → Staff, the username is the permanent staff ID. An administrator can edit profiles, reset passwords, deactivate accounts and mark attendance. Re-entering the same date updates attendance. Record a salary once per employee per month. Admins and managers approve it. Admins mark it paid after an external payout and enter the actual expense separately. Cashiers can collect payments. Accountants enter expenses and review reports. Priests see the booking schedule. Managers review reports and salary approvals. In the demo use fictitious records only.
+
+Under Settings → Payment settings enter the merchant, bank and UPI ID. Upload the actual payment QR, test it in a UPI app and verify the recipient. This is a static image. The software cannot check that the QR matches the typed ID or verify bank transfers. For bills, donations and booking balances select UPI, independently check the bank credit and enter the UTR before confirming. Before a QR is configured manual UPI collection is available. Select Disabled to stop UPI collections.
