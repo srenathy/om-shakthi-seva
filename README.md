@@ -27,3 +27,16 @@ Use a unique password of at least 10 characters. Visit http://localhost:3000 and
 6. Store temple.db and backups privately on durable storage. A snapshot runs on startup and hourly if none exists for the UTC date. Copy snapshots off-device regularly. Test restoration by stopping the server, preserving the current database, copying a snapshot to temple.db and restarting. Settings JSON exports exclude credentials and are for analysis only.
 
 Designed for a small pilot. The server needs connectivity and stores the ledger as a single SQLite JSON record. No offline synchronization, payment gateway, multilingual UI or public booking portal. Obtain a security and accounting review before live financial use.
+
+## PostgreSQL for shared billing
+
+Use Node 24 with PostgreSQL 15 or newer. Use a dedicated empty database and a private backend connection. For remote connections enable verified TLS. Keep the URL and administrator password in server secrets. Never include either in docs, browser code or GitHub Pages.
+
+1. Install dependencies with `npm ci`. Set `DATABASE_URL` in the server environment.
+2. Run `node database/setup.js` with schema creation privileges or execute `database/schema.sql` in your database SQL editor. The schema is named `temple`. For separate runtime credentials grant schema usage, table SELECT, INSERT and UPDATE and view SELECT only to the backend role.
+3. Set `ADMIN_PASSWORD` for initial setup and run `npm start`. The first launch initializes admin, temple settings, six deities and nine sample poojas. Confirm prices before use. Use one application instance because sessions are in memory.
+4. Configure PostgreSQL backups and restore tests with your database provider. SQLite snapshots only run in SQLite mode. Without DATABASE_URL the app uses SQLite. Switching databases does not copy existing data. Reconcile and migrate any existing records before switching a live counter.
+
+The receipts table covers bills, booking collections, donations and expenses with one payment per receipt. The daily_totals view excludes cancellations. The API locks the settings row and checks its version for each write. Use the API for financial operations so day locks and audit entries are enforced. The API reads the full ledger per operation and is intended for a small installation.
+
+Run `npm test` for the original SQLite edition. To test PostgreSQL, point `TEST_DATABASE_URL` at a separate empty disposable database and run `node database/test.js`. The test leaves sample data in that database.

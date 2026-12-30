@@ -3,12 +3,14 @@ const express = require("express"),
   { DatabaseSync } = require("node:sqlite"),
   crypto = require("node:crypto"),
   { initial, change, check } = require("./public/model");
-const db = new DatabaseSync(process.env.DB || "temple.db"),
+const pg = process.env.DATABASE_URL ? require("./database/postgres") : null;
+const db = pg ? null : new DatabaseSync(process.env.DB || "temple.db"),
   sessions = new Map();
-db.exec(
-  "CREATE TABLE IF NOT EXISTS state(data TEXT); CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY,role TEXT,salt TEXT,hash TEXT)",
-);
-function add(name, password, role) {
+if (db)
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS state(data TEXT); CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY,role TEXT,salt TEXT,hash TEXT)",
+  );
+function credentials(name, password, role) {
   check(
     name?.trim() &&
       password?.length >= 10 &&
@@ -16,15 +18,20 @@ function add(name, password, role) {
     "Use a name and at least 10 password characters",
   );
   let salt = crypto.randomUUID();
-  db.prepare("INSERT INTO users VALUES(?,?,?,?)").run(
+  return {
     name,
     role,
     salt,
-    crypto.scryptSync(password, salt, 64).toString("hex"),
-  );
+    hash: crypto.scryptSync(password, salt, 64).toString("hex"),
+  };
+}
+function add(name, password, role) {
+  const record = credentials(name, password, role);
+  if (pg) return pg.add(record);
+  db.prepare("INSERT INTO users VALUES(?,?,?,?)").run(...Object.values(record));
 }
 const read = () => JSON.parse(db.prepare("SELECT data FROM state").get().data);
-if (!db.prepare("SELECT * FROM users").get()) {
+if (db && !db.prepare("SELECT * FROM users").get()) {
   if (!process.env.ADMIN_PASSWORD)
     throw Error("Set ADMIN_PASSWORD to at least 10 characters for first start");
   add("admin", process.env.ADMIN_PASSWORD, "Admin");
@@ -47,7 +54,7 @@ app.post(
     limit: 20,
     skip: (q) => q.body?.action !== "login",
   }),
-  (q, r) => {
+  async (q, r) => {
     r.set("Cache-Control", "no-store");
     try {
       check(q.get("X-Temple") === "1");
@@ -55,7 +62,9 @@ app.post(
         key = q.headers.cookie?.match(/(?:^|; )temple=([^;]+)/)?.[1],
         u = sessions.get(key);
       if (action === "login") {
-        let row = db.prepare("SELECT * FROM users WHERE name=?").get(data.name);
+        let row = pg
+          ? await pg.user(data.name)
+          : db.prepare("SELECT * FROM users WHERE name=?").get(data.name);
         check(
           row &&
             crypto.timingSafeEqual(
@@ -75,11 +84,13 @@ app.post(
       }
       if (action === "logout") sessions.delete(key);
       if (!sessions.has(key) || u.until < Date.now()) return r.json({});
-      let s = read();
+      let s;
       if (action === "staff") {
         check(u.role === "Admin");
-        add(data.name, data.password, data.role);
-      } else if (!["login", "read"].includes(action)) {
+        await add(data.name, data.password, data.role);
+      }
+      s = pg ? await pg.state(q.body, u) : read();
+      if (db && !["login", "read", "staff"].includes(action)) {
         change(s, q.body, u.name, u.role);
         db.prepare("UPDATE state SET data=?").run(JSON.stringify(s));
       }
@@ -93,20 +104,37 @@ app.post(
         u,
         staff:
           u.role === "Admin"
-            ? db.prepare("SELECT name,role FROM users").all()
+            ? pg
+              ? await pg.staff()
+              : db.prepare("SELECT name,role FROM users").all()
             : [],
       });
     } catch (e) {
-      r.json({ error: e.message });
+      r.json({
+        error:
+          pg && e.code
+            ? "Database operation failed. Check entries and retry."
+            : e.message,
+      });
     }
   },
 );
-app.listen(process.env.PORT || 3000, "0.0.0.0");
+
 function backup() {
   const fs = require("node:fs");
   fs.mkdirSync("backups", { recursive: true, mode: 0o700 });
   const path = "backups/" + new Date().toISOString().slice(0, 10) + ".db";
   if (!fs.existsSync(path)) db.exec("VACUUM INTO '" + path + "'");
 }
-backup();
-setInterval(backup, 3600000);
+async function start() {
+  if (pg)
+    await pg.init(() =>
+      credentials("admin", process.env.ADMIN_PASSWORD, "Admin"),
+    );
+  else {
+    backup();
+    setInterval(backup, 3600000);
+  }
+  app.listen(process.env.PORT || 3000, "0.0.0.0");
+}
+start();

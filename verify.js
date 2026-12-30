@@ -6,7 +6,12 @@ const dir = require("fs").mkdtempSync(
 );
 let child = spawn(process.execPath, [require.resolve("./server")], {
   cwd: dir,
-  env: { ...process.env, ADMIN_PASSWORD: password, PORT: 3077 },
+  env: {
+    ...process.env,
+    DATABASE_URL: "",
+    ADMIN_PASSWORD: password,
+    PORT: 3077,
+  },
   stdio: "inherit",
 });
 let cookie = "";

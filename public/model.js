@@ -97,6 +97,8 @@ function change(
         );
         return {
           name: p.name,
+          pooja_id: p.id,
+          deity_id: g.id,
           deity: g.name,
           price: p.price,
           qty: amount(i.qty),
