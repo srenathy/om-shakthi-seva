@@ -131,7 +131,16 @@ async function run(action = "read", data = {}) {
     render();
     return true;
   } catch (e) {
-    alert(e.message);
+    if (dlg.open) {
+      let error = dlg.querySelector('[role="alert"]');
+      if (!error) {
+        error = document.createElement("p");
+        error.setAttribute("role", "alert");
+        dlg.append(error);
+      }
+      error.textContent = e.message;
+      error.scrollIntoView({ block: "nearest" });
+    } else modal("Could not save", "<p>" + esc(e.message) + "</p>");
     return false;
   } finally {
     busy = false;
@@ -780,32 +789,46 @@ function staffPage() {
     );
   else if (tab === 1)
     body = table(
-      ["Staff ID", "Date", "Status"],
+      ["Staff member", "Date", "Status", ""],
       (s.attendance || []).map((x) => [
-        esc(x.employee),
+        employeeLabel(x.employee),
         esc(x.period),
         esc(x.status),
+        btn("Edit", "workEntry(1," + x.id + ")"),
       ]),
     );
   else
     body =
       "<p>Salary records track approvals and payments. Record the actual payout separately in Expenses.</p>" +
       table(
-        ["Staff ID", "Month", "Amount", "Status", "Approved by", "Paid on", ""],
+        [
+          "Staff member",
+          "Month",
+          "Amount",
+          "Status",
+          "Approved by",
+          "Paid on",
+          "",
+        ],
         (s.salaries || []).map((x) => [
-          esc(x.employee),
+          employeeLabel(x.employee),
           esc(x.period),
           money(x.amount),
           esc(x.status),
           esc(x.approver),
           esc(x.paid_on),
           x.status === "Pending"
-            ? btn("Approve", "salaryStep(" + x.id + ",false)")
+            ? (manager ? "" : btn("Edit", "workEntry(2," + x.id + ")")) +
+              btn("Approve", "salaryStep(" + x.id + ",false)")
             : !manager && x.status === "Approved"
               ? btn("Mark paid", "salaryStep(" + x.id + ",true)")
               : "",
         ]),
       );
+  if (tab && !manager && !staff.some((x) => x.profile?.status !== "Inactive"))
+    body =
+      '<p class="work-note">No active staff. Add a staff member to start recording attendance and salaries.</p>' +
+      body;
   $(".wrap").innerHTML =
     '<section class="panel"><div class="spread toolbar"><div>' +
     tabs +
@@ -818,11 +841,33 @@ function staffPage() {
     body +
     "</section>";
 }
-function salaryStep(id, paid) {
-  if (confirm(paid ? "Confirm this salary was paid?" : "Approve this salary?"))
-    run(paid ? "paid" : "approve", { id });
+function employeeLabel(name) {
+  const full = staff.find((x) => x.name === name)?.profile?.fullname;
+  return esc(full ? full + " · " + name : name);
 }
-function staffForm(i) {
+function salaryStep(id, paid) {
+  const row = s.salaries.find((x) => x.id === id);
+  modal(
+    paid ? "Confirm salary payment" : "Approve salary",
+    '<p class="work-note">' +
+      employeeLabel(row.employee) +
+      " · " +
+      esc(row.period) +
+      " · " +
+      money(row.amount) +
+      "</p><p>" +
+      (paid
+        ? "Confirm that this salary has already been paid. This action records the status only."
+        : "Approval locks this salary amount.") +
+      "</p><br>" +
+      btn(
+        paid ? "Confirm paid" : "Confirm approval",
+        "run('" + (paid ? "paid" : "approve") + "',{id:" + id + "})",
+        "primary full",
+      ),
+  );
+}
+function staffForm(i, resume) {
   const x = staff[i],
     edit = !!x;
   form(
@@ -853,14 +898,32 @@ function staffForm(i) {
           ]),
     ],
     { ...x?.profile, name: x?.name, role: x?.role, edit },
-    (d) => run("staff", d),
+    async (d) => {
+      if ((await run("staff", d)) && resume)
+        workEntry(resume, undefined, d.name);
+    },
   );
   $("form").elements.name.readOnly = edit;
 }
-function workEntry(tab) {
-  const list = staff.filter((x) => x.profile?.status !== "Inactive");
-  if (!list.length) return alert("Add an active staff member first.");
-  const salary = tab === 2;
+function workEntry(tab, id, employee) {
+  const salary = tab === 2,
+    key = salary ? "salaries" : "attendance",
+    rows = s[key] || [];
+  const editing = rows.find((x) => x.id === id);
+  const list = staff.filter(
+    (x) => x.profile?.status !== "Inactive" || editing?.employee === x.name,
+  );
+  if (!list.length) {
+    modal(
+      "Add a staff member",
+      '<p class="work-note">You need an active staff member to ' +
+        (salary ? "record salary" : "mark attendance") +
+        ". Add one here or activate an existing profile in the staff directory.</p>" +
+        btn("+ Add staff", "staffForm(undefined," + tab + ")", "primary full") +
+        btn("Staff directory", "dlg.close();staffTab=0;render()", "link full"),
+    );
+    return;
+  }
   form(
     salary ? "Record salary" : "Mark attendance",
     [
@@ -878,21 +941,88 @@ function workEntry(tab) {
         ? ["amount", "Salary (₹)", "number", 1]
         : ["status", "Attendance", ["Present", "Absent", "Leave", "Half day"]],
     ],
-    { period: salary ? today().slice(0, 7) : today() },
-    (d) => run(salary ? "salaries" : "attendance", d),
+    {
+      employee: editing?.employee || employee || list[0].name,
+      period: editing?.period || (salary ? today().slice(0, 7) : today()),
+    },
+    async (d) => {
+      const existing = rows.find(
+        (x) => x.employee === d.employee && x.period === d.period,
+      );
+      if (existing) d.id = existing.id;
+      if (await run(key, d)) {
+        const message = document.createElement("p");
+        message.className = "work-note";
+        message.setAttribute("role", "status");
+        message.textContent =
+          (salary ? "Salary" : "Attendance") +
+          (existing ? " updated" : " saved") +
+          " · " +
+          d.employee +
+          " · " +
+          d.period;
+        $(".wrap .toolbar").after(message);
+      }
+    },
   );
-  const f = $("form").elements;
-  f.employee.onchange = f.period.onchange = () => {
-    if (salary)
+  const formNode = $("form"),
+    f = formNode.elements,
+    submit = formNode.querySelector("button.primary");
+  const note = document.createElement("p");
+  note.className = "work-note";
+  note.setAttribute("aria-live", "polite");
+  submit.before(note);
+  if (editing) {
+    f.employee.disabled = true;
+    f.period.readOnly = true;
+    formNode.addEventListener("formdata", (e) =>
+      e.formData.set("employee", editing.employee),
+    );
+  }
+  const drafts = new Map();
+  if (salary) {
+    f.amount.min = "1";
+    f.amount.oninput = () => drafts.set(f.employee.value, f.amount.value);
+  }
+  function sync() {
+    const current = rows.find(
+      (x) => x.employee === f.employee.value && x.period === f.period.value,
+    );
+    const locked = salary && current && current.status !== "Pending";
+    submit.disabled = !!locked;
+    submit.textContent = locked
+      ? "Salary locked"
+      : current
+        ? salary
+          ? "Update salary"
+          : "Update attendance"
+        : salary
+          ? "Save salary"
+          : "Save attendance";
+    if (salary) {
+      const base = list.find((x) => x.name === f.employee.value)?.profile
+        ?.salary;
       f.amount.value =
-        list.find((x) => x.name === f.employee.value)?.profile?.salary || "";
-    else
-      f.status.value =
-        s.attendance?.find(
-          (x) => x.employee === f.employee.value && x.period === f.period.value,
-        )?.status || "Present";
-  };
-  f.employee.onchange();
+        current?.amount ?? drafts.get(f.employee.value) ?? base ?? "";
+      f.amount.readOnly = !!locked;
+      note.textContent = locked
+        ? "This salary is already " +
+          current.status.toLowerCase() +
+          ". Choose another month."
+        : current
+          ? "A pending salary exists. Saving updates that record."
+          : base
+            ? "Monthly salary on file · " + money(base)
+            : "Enter the salary for this month.";
+    } else {
+      f.status.value = current?.status || "Present";
+      note.textContent = current
+        ? "Recorded as " + current.status + ". Saving updates this day."
+        : "Choose the attendance status for this date.";
+    }
+  }
+  f.employee.onchange = f.period.onchange = sync;
+  sync();
 }
 function paymentSettings() {
   form(

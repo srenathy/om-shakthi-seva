@@ -84,11 +84,25 @@ function change(
     );
     s.payment = d;
   } else if (a === "attendance" || a === "salaries") {
-    check(d.employee && d.period);
+    check(
+      typeof d.employee === "string" &&
+        d.employee.trim() &&
+        typeof d.period === "string",
+    );
+    if (a === "salaries")
+      check(/^\d{4}-(0[1-9]|1[0-2])$/.test(d.period), "Choose a valid month");
+    else
+      check(
+        /^\d{4}-\d{2}-\d{2}$/.test(d.period) &&
+          Number.isFinite(Date.parse(d.period)) &&
+          new Date(d.period).toISOString().slice(0, 10) === d.period,
+        "Choose a valid date",
+      );
     const list = s[a],
       old = list.find(
         (x) => x.employee === d.employee && x.period === d.period,
       );
+    check(d.id == null || old?.id === d.id, "Record changed. Reopen the form.");
     if (a === "attendance") {
       check(["Present", "Absent", "Leave", "Half day"].includes(d.status));
       const row = {
@@ -100,14 +114,20 @@ function change(
       if (old) Object.assign(old, row);
       else list.unshift(row);
     } else {
-      check(!old, "Salary already recorded for this month");
-      list.unshift({
-        id,
-        employee: d.employee,
-        period: d.period,
-        amount: amount(d.amount),
-        status: "Pending",
-      });
+      if (old) {
+        check(
+          old.id === d.id && old.status === "Pending",
+          "Only pending salaries can be updated",
+        );
+        old.amount = amount(d.amount);
+      } else
+        list.unshift({
+          id,
+          employee: d.employee,
+          period: d.period,
+          amount: amount(d.amount),
+          status: "Pending",
+        });
     }
   } else if (a === "approve" || a === "paid") {
     const row = s.salaries.find((x) => x.id === d.id);

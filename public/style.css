@@ -889,3 +889,20 @@ dialog {
   max-height: 92svh;
   overflow: auto;
 }
+.work-note,
+dialog [role="alert"] {
+  margin: 12px 0;
+  background: #fff5df;
+  padding: 12px;
+  border-radius: 9px;
+  color: #6c471a;
+  overflow-wrap: anywhere;
+}
+dialog [role="alert"] {
+  background: #ffeded;
+  color: var(--red);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

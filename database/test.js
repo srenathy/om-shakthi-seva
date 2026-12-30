@@ -78,6 +78,17 @@ async function test() {
       period: "2026-01",
       amount: 100,
     });
+    await ok("attendance", {
+      employee: "cashier",
+      period: "2026-01-10",
+      status: "Leave",
+    });
+    await ok("salaries", {
+      employee: "cashier",
+      period: "2026-02",
+      amount: 200,
+    });
+    await ok("salaries", { ...pay.salaries[0], amount: 150 });
     await ok("approve", { id: pay.salaries[0].id });
     await ok("paid", { id: pay.salaries[0].id });
     await ok("payment", {
@@ -89,8 +100,16 @@ async function test() {
     });
     const loaded = await ok("read");
     assert.equal(loaded.payment.upi, "sample@test");
-    assert.equal(loaded.salaries[0].status, "Paid");
-    assert.equal(loaded.attendance[0].status, "Present");
+    assert.equal(loaded.salaries[1].status, "Paid");
+    assert.equal(loaded.attendance[0].status, "Leave");
+    assert.equal(loaded.attendance.length, 1);
+    assert.deepEqual(
+      loaded.salaries.map((x) => x.amount),
+      [200, 150],
+    );
+    assert.ok(
+      (await post("salaries", { ...pay.salaries[0], amount: 1 })).error,
+    );
     await ok("people", { name: "Sample", phone: "000" });
     let bill = {
       mode: "Cash",

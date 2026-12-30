@@ -125,7 +125,9 @@ async function state(req, u) {
         c,
         "salaries",
         a === "salaries"
-          ? s.salaries[0]
+          ? s.salaries.find(
+              (x) => x.employee === d.employee && x.period === d.period,
+            )
           : s.salaries.find((x) => x.id === d.id),
         true,
       );
