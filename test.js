@@ -16,11 +16,21 @@ const { chromium } = require("playwright");
       r.fulfill({ path: "../Om-Shakthi.html" }),
     );
     await p.goto("http://localhost:3000/demo");
+    await p.waitForTimeout(850);
     await p.screenshot({ path: "../scratch/screen.jpg" });
+    await p.waitForFunction(
+      () => document.querySelector(".scene img")?.alt === "Durga",
+      null,
+      { timeout: 6500 },
+    );
+    await p.click(".toggle");
+    await p.click(".prev");
+    await p.click(".enter");
     await p.click(".tile");
     await p.click("text=Save without printing");
     await p.waitForSelector(".receipt");
     await p.reload();
+    await p.click(".enter");
     await p.click("text=Bill History");
     await p.click("text=View");
     console.log(await p.innerText(".receipt"));

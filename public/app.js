@@ -57,7 +57,7 @@ const $ = (q) => document.querySelector(q),
 let s,
   u,
   staff,
-  page = 0,
+  page = -1,
   god = 0,
   cart = [],
   person = {},
@@ -105,7 +105,7 @@ async function run(action = "read", data = {}) {
     dlg.close();
     if (!u) {
       $("#app").innerHTML = "";
-      page = 0;
+      page = -1;
       cart = [];
       person = {};
       form(
@@ -138,13 +138,85 @@ function go(i) {
   window.scrollTo(0, 0);
   render();
 }
+let slideTimer,
+  slideIndex = 0,
+  paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
+function carousel() {
+  const list = s.deities.filter((g) => !g.hidden);
+  if (!list.length) {
+    page = 0;
+    return render();
+  }
+  slideIndex %= list.length;
+  $("#app").innerHTML = `<section class="show" aria-label="Deity slideshow">
+ <div class="scene"></div>
+ <div class="mast spread"><div class="row">${logo}${esc(s.settings.name)}</div>${btn("Billing & admin", "go(0)", "enter")}</div>
+ <div class="caption"><div class="ornament">✦</div><h1></h1></div>
+ ${
+   list.length > 1
+     ? `<button class="prev" aria-label="Previous image">${icon("chevron-left")}</button>
+ <button class="next" aria-label="Next image">${icon("chevron-right")}</button>
+ <div class="controls row">${list.map((g, i) => `<button aria-label="Show ${esc(g.name)}" data-slide="${i}"></button>`).join("")}<button class="toggle"></button></div>`
+     : ""
+ }
+ </section>`;
+  const show = (i) => {
+    clearTimeout(slideTimer);
+    slideIndex = (i + list.length) % list.length;
+    const g = list[slideIndex],
+      scene = $(".scene");
+    const img = new Image();
+    img.alt = g.name;
+    img.src = window.art?.[g.image] || g.image;
+    scene.replaceChildren(img);
+    scene.style.setProperty("--art", 'url("' + img.src + '")');
+    $(".caption h1").textContent = g.name;
+    if (list.length === 1) return;
+    document
+      .querySelectorAll("[data-slide]")
+      .forEach((b, j) => b.setAttribute("aria-current", j === slideIndex));
+    schedule();
+  };
+  function schedule() {
+    clearTimeout(slideTimer);
+    const toggle = $(".toggle");
+    toggle.innerHTML = icon(paused ? "play" : "pause");
+    toggle.setAttribute(
+      "aria-label",
+      paused ? "Play slideshow" : "Pause slideshow",
+    );
+    icons();
+    if (!paused) slideTimer = setTimeout(() => show(slideIndex + 1), 5000);
+  }
+  if (list.length > 1) {
+    $(".prev").onclick = () => show(slideIndex - 1);
+    $(".next").onclick = () => show(slideIndex + 1);
+    $(".toggle").onclick = () => {
+      paused = !paused;
+      schedule();
+    };
+    document
+      .querySelectorAll("[data-slide]")
+      .forEach((b, i) => (b.onclick = () => show(i)));
+    let start;
+    $(".show").ontouchstart = (e) => (start = e.touches[0].clientX);
+    $(".show").ontouchend = (e) => {
+      const diff = start - e.changedTouches[0].clientX;
+      if (Math.abs(diff) > 55) show(slideIndex + Math.sign(diff));
+    };
+  }
+  show(slideIndex);
+}
 function render() {
+  clearTimeout(slideTimer);
+  if (page === -1) return carousel();
   if (!s.deities.some((g) => g.id === god && !g.hidden))
     god = s.deities.find((g) => !g.hidden)?.id;
   $("#app").innerHTML =
     '<aside><div class="brand">' +
     logo +
     "<div>Om Shakthi<span>Seva</span></div></div>" +
+    btn(icon("images") + "Slideshow", "go(-1)") +
     names
       .map((n, i) =>
         u.role !== "Admin" && i >= 6
@@ -188,20 +260,21 @@ function render() {
 }
 function billing() {
   $(".wrap").innerHTML =
-    '<div class="layout"><section><h2><span class="step">1</span>Select deity</h2><div class="gods">' +
+    '<div class="layout"><section><h2><span class="step">1</span>Select deity</h2><select class="choose" aria-label="Select deity" onchange="god=Number(this.value);tiles(document.querySelector(&quot;.search input&quot;).value)">' +
     s.deities
       .filter((g) => !g.hidden)
-      .map((g) =>
-        btn(
-          pic(g) +
-            esc(g.name) +
-            (god === g.id ? "<i>" + icon("check") + "</i>" : ""),
-          "god=" + g.id + ";render()",
-          "god " + (god === g.id ? "selected" : ""),
-        ),
+      .map(
+        (g) =>
+          '<option value="' +
+          g.id +
+          '" ' +
+          (g.id === god ? "selected" : "") +
+          ">" +
+          esc(g.name) +
+          "</option>",
       )
       .join("") +
-    '</div><div class="spread"><h2><span class="step">2</span>Select pooja</h2><div class="search">' +
+    '</select><div class="spread"><h2><span class="step">2</span>Select pooja</h2><div class="search">' +
     icon("search") +
     '<input aria-label="Search poojas" placeholder="Search poojas" oninput="tiles(this.value)"></div></div><div class="grid"></div></section><section class="panel bill"></section></div><div class="jump mobile"></div>';
   tiles();
@@ -398,19 +471,10 @@ function form(title, fields, old, submit, save = "Save") {
         try {
           let img = await createImageBitmap(d.photo),
             c = document.createElement("canvas");
-          c.width = c.height = 400;
-          let w = Math.min(img.width, img.height);
-          c.getContext("2d").drawImage(
-            img,
-            (img.width - w) / 2,
-            (img.height - w) / 2,
-            w,
-            w,
-            0,
-            0,
-            400,
-            400,
-          );
+          const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+          c.width = Math.max(1, Math.round(img.width * scale));
+          c.height = Math.max(1, Math.round(img.height * scale));
+          c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
           d.image = c.toDataURL("image/jpeg", 0.86);
         } catch {
           return alert("Choose a valid image");

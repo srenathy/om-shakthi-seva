@@ -661,6 +661,205 @@ th {
 .tile {
   min-height: 128px;
 }
+.choose {
+  margin: 14px 0 24px;
+}
+.show {
+  position: relative;
+  isolation: isolate;
+  height: 100vh;
+  height: 100svh;
+  overflow: hidden;
+  background: #480d1b;
+  color: #ffe4a3;
+}
+.scene,
+.scene::before,
+.show::after {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+}
+.scene::before {
+  content: "";
+  background: var(--art) center/cover;
+  filter: blur(45px) brightness(0.55);
+  transform: scale(1.2);
+}
+.scene img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 10%,
+    black 90%,
+    transparent
+  );
+  width: fit-content;
+  max-width: 100%;
+  margin: auto;
+}
+.show::after {
+  content: "";
+  z-index: -1;
+  background: linear-gradient(
+    #310409b8,
+    transparent 19%,
+    transparent 66%,
+    #37030df5
+  );
+  pointer-events: none;
+}
+.mast {
+  padding: clamp(14px, 3vw, 46px);
+  font: bold clamp(18px, 2.3vw, 40px) Georgia;
+}
+.mast svg {
+  width: 1.6em;
+  height: 1.6em;
+  flex: none;
+}
+.show button {
+  background: #37061670;
+  color: #fff4cd;
+  border: 1px solid #ffe6b366;
+  border-radius: 50%;
+  padding: 12px;
+  display: grid;
+  place-items: center;
+}
+.show button:hover {
+  background: #6c1429;
+}
+.show button svg {
+  margin: 0;
+}
+.show .enter {
+  font: 600 clamp(12px, 1.1vw, 16px) Inter;
+  white-space: nowrap;
+  background: #ffda89;
+  color: #521124;
+  border-radius: 24px;
+  padding: 12px 20px;
+}
+.show .enter:hover {
+  background: #ffeabd;
+}
+.prev,
+.next {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.prev {
+  left: 3vw;
+}
+.next {
+  right: 3vw;
+}
+.caption,
+.controls {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+}
+.caption {
+  bottom: 11%;
+  width: 100%;
+}
+.caption h1 {
+  color: #fff4cd;
+  font: normal clamp(36px, 7vh, 86px) Georgia;
+  text-shadow: 0 2px 14px #430817;
+}
+.ornament {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+}
+.ornament:before,
+.ornament:after {
+  content: "";
+  width: 70px;
+  height: 1px;
+  background: currentColor;
+}
+.controls {
+  bottom: 3%;
+  gap: 0;
+}
+.controls button[data-slide] {
+  border: 0;
+  background: transparent;
+  padding: 8px;
+}
+.controls button[data-slide]::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 9px;
+  background: #ffffff85;
+}
+.controls button[aria-current="true"]::before {
+  width: 26px;
+  background: #ffda89;
+}
+.controls .toggle {
+  padding: 7px;
+  margin-left: 12px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .scene img {
+    animation: arrive 0.65s ease-out;
+  }
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateX(5%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@media (max-aspect-ratio: 1/1) {
+  .scene img {
+    width: 100%;
+    height: auto;
+    max-height: 100%;
+    position: relative;
+    top: 50%;
+    translate: 0 -50%;
+    mask-image: linear-gradient(transparent, black 9%, black 90%, transparent);
+  }
+  .show .enter {
+    padding: 10px;
+  }
+  .show button.prev,
+  .show button.next {
+    padding: 7px;
+  }
+}
+@media (max-height: 500px) {
+  .caption {
+    bottom: 15%;
+  }
+  .caption h1 {
+    font-size: 26px;
+  }
+  .ornament {
+    display: none;
+  }
+  .mast {
+    padding: 10px 20px;
+  }
+}
 </style><body>
     <div id="app"></div>
     <dialog></dialog>
@@ -776,6 +975,8 @@ function change(
         );
         return {
           name: p.name,
+          pooja_id: p.id,
+          deity_id: g.id,
           deity: g.name,
           price: p.price,
           qty: amount(i.qty),
@@ -891,7 +1092,7 @@ if (typeof module !== "undefined") module.exports = { initial, change, check };
 let s,
   u,
   staff,
-  page = 0,
+  page = -1,
   god = 0,
   cart = [],
   person = {},
@@ -939,7 +1140,7 @@ async function run(action = "read", data = {}) {
     dlg.close();
     if (!u) {
       $("#app").innerHTML = "";
-      page = 0;
+      page = -1;
       cart = [];
       person = {};
       form(
@@ -972,13 +1173,85 @@ function go(i) {
   window.scrollTo(0, 0);
   render();
 }
+let slideTimer,
+  slideIndex = 0,
+  paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
+function carousel() {
+  const list = s.deities.filter((g) => !g.hidden);
+  if (!list.length) {
+    page = 0;
+    return render();
+  }
+  slideIndex %= list.length;
+  $("#app").innerHTML = `<section class="show" aria-label="Deity slideshow">
+ <div class="scene"></div>
+ <div class="mast spread"><div class="row">${logo}${esc(s.settings.name)}</div>${btn("Billing & admin", "go(0)", "enter")}</div>
+ <div class="caption"><div class="ornament">✦</div><h1></h1></div>
+ ${
+   list.length > 1
+     ? `<button class="prev" aria-label="Previous image">${icon("chevron-left")}</button>
+ <button class="next" aria-label="Next image">${icon("chevron-right")}</button>
+ <div class="controls row">${list.map((g, i) => `<button aria-label="Show ${esc(g.name)}" data-slide="${i}"></button>`).join("")}<button class="toggle"></button></div>`
+     : ""
+ }
+ </section>`;
+  const show = (i) => {
+    clearTimeout(slideTimer);
+    slideIndex = (i + list.length) % list.length;
+    const g = list[slideIndex],
+      scene = $(".scene");
+    const img = new Image();
+    img.alt = g.name;
+    img.src = window.art?.[g.image] || g.image;
+    scene.replaceChildren(img);
+    scene.style.setProperty("--art", 'url("' + img.src + '")');
+    $(".caption h1").textContent = g.name;
+    if (list.length === 1) return;
+    document
+      .querySelectorAll("[data-slide]")
+      .forEach((b, j) => b.setAttribute("aria-current", j === slideIndex));
+    schedule();
+  };
+  function schedule() {
+    clearTimeout(slideTimer);
+    const toggle = $(".toggle");
+    toggle.innerHTML = icon(paused ? "play" : "pause");
+    toggle.setAttribute(
+      "aria-label",
+      paused ? "Play slideshow" : "Pause slideshow",
+    );
+    icons();
+    if (!paused) slideTimer = setTimeout(() => show(slideIndex + 1), 5000);
+  }
+  if (list.length > 1) {
+    $(".prev").onclick = () => show(slideIndex - 1);
+    $(".next").onclick = () => show(slideIndex + 1);
+    $(".toggle").onclick = () => {
+      paused = !paused;
+      schedule();
+    };
+    document
+      .querySelectorAll("[data-slide]")
+      .forEach((b, i) => (b.onclick = () => show(i)));
+    let start;
+    $(".show").ontouchstart = (e) => (start = e.touches[0].clientX);
+    $(".show").ontouchend = (e) => {
+      const diff = start - e.changedTouches[0].clientX;
+      if (Math.abs(diff) > 55) show(slideIndex + Math.sign(diff));
+    };
+  }
+  show(slideIndex);
+}
 function render() {
+  clearTimeout(slideTimer);
+  if (page === -1) return carousel();
   if (!s.deities.some((g) => g.id === god && !g.hidden))
     god = s.deities.find((g) => !g.hidden)?.id;
   $("#app").innerHTML =
     '<aside><div class="brand">' +
     logo +
     "<div>Om Shakthi<span>Seva</span></div></div>" +
+    btn(icon("images") + "Slideshow", "go(-1)") +
     names
       .map((n, i) =>
         u.role !== "Admin" && i >= 6
@@ -1022,20 +1295,21 @@ function render() {
 }
 function billing() {
   $(".wrap").innerHTML =
-    '<div class="layout"><section><h2><span class="step">1</span>Select deity</h2><div class="gods">' +
+    '<div class="layout"><section><h2><span class="step">1</span>Select deity</h2><select class="choose" aria-label="Select deity" onchange="god=Number(this.value);tiles(document.querySelector(&quot;.search input&quot;).value)">' +
     s.deities
       .filter((g) => !g.hidden)
-      .map((g) =>
-        btn(
-          pic(g) +
-            esc(g.name) +
-            (god === g.id ? "<i>" + icon("check") + "</i>" : ""),
-          "god=" + g.id + ";render()",
-          "god " + (god === g.id ? "selected" : ""),
-        ),
+      .map(
+        (g) =>
+          '<option value="' +
+          g.id +
+          '" ' +
+          (g.id === god ? "selected" : "") +
+          ">" +
+          esc(g.name) +
+          "</option>",
       )
       .join("") +
-    '</div><div class="spread"><h2><span class="step">2</span>Select pooja</h2><div class="search">' +
+    '</select><div class="spread"><h2><span class="step">2</span>Select pooja</h2><div class="search">' +
     icon("search") +
     '<input aria-label="Search poojas" placeholder="Search poojas" oninput="tiles(this.value)"></div></div><div class="grid"></div></section><section class="panel bill"></section></div><div class="jump mobile"></div>';
   tiles();
@@ -1232,19 +1506,10 @@ function form(title, fields, old, submit, save = "Save") {
         try {
           let img = await createImageBitmap(d.photo),
             c = document.createElement("canvas");
-          c.width = c.height = 400;
-          let w = Math.min(img.width, img.height);
-          c.getContext("2d").drawImage(
-            img,
-            (img.width - w) / 2,
-            (img.height - w) / 2,
-            w,
-            w,
-            0,
-            0,
-            400,
-            400,
-          );
+          const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+          c.width = Math.max(1, Math.round(img.width * scale));
+          c.height = Math.max(1, Math.round(img.height * scale));
+          c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
           d.image = c.toDataURL("image/jpeg", 0.86);
         } catch {
           return alert("Choose a valid image");
