@@ -76,24 +76,98 @@ function modal(title, body) {
   dlg.showModal();
   icons();
 }
+// Keep existing local records. Use IndexedDB when browser storage is full.
+let demoStore;
+async function browserRecord(value) {
+  if (!demoStore) {
+    const db = await new Promise((resolve, reject) => {
+      const open = indexedDB.open("om-shakthi-demo", 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("records");
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    demoStore = db;
+  }
+  return new Promise((resolve, reject) => {
+    const tx = demoStore.transaction(
+      "records",
+      value === undefined ? "readonly" : "readwrite",
+    );
+    const store = tx.objectStore("records");
+    const request =
+      value === undefined ? store.get("om-demo") : store.put(value, "om-demo");
+    tx.oncomplete = () => resolve(request.result);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+let useDatabase = false;
+async function loadDemo() {
+  let saved;
+  try {
+    saved = await browserRecord();
+  } catch {
+    if (useDatabase)
+      throw Error(
+        "Stored records are unavailable. Reopen the app in the original browser.",
+      );
+  }
+  if (saved !== undefined) useDatabase = true;
+  if (!useDatabase) {
+    try {
+      saved = localStorage.getItem("om-demo");
+    } catch {
+      if (!demoStore)
+        throw Error(
+          "This preview blocks browser storage. Download the HTML and open it in a regular browser tab.",
+        );
+    }
+  }
+  return saved ? JSON.parse(saved) : initial();
+}
+async function saveDemo(current) {
+  const value = JSON.stringify(current);
+  if (!useDatabase) {
+    try {
+      localStorage.setItem("om-demo", value);
+      if (localStorage.getItem("om-demo") === value) return;
+    } catch {}
+  }
+  try {
+    await browserRecord(value);
+    useDatabase = true;
+    if ((await browserRecord()) === value) return;
+  } catch {}
+  throw Error(
+    "Could not verify the save. Browser storage may be full or blocked. Keep this form open and retry without a photo, or use a regular browser tab.",
+  );
+}
+function formError(message) {
+  let error = dlg.querySelector('[role="alert"]');
+  if (!error) {
+    error = document.createElement("p");
+    error.setAttribute("role", "alert");
+    dlg.append(error);
+  }
+  error.textContent = message;
+  error.scrollIntoView({ block: "nearest" });
+}
 async function run(action = "read", data = {}) {
   if (busy) return false;
   busy = true;
   try {
     let req = { action, data, version: s?.version };
     if (demo) {
-      let current =
-        JSON.parse(localStorage.getItem("om-demo") || "null") || initial();
+      const current = await loadDemo();
       if (action === "staff") {
         const list = (current.staff ??= []);
         const old = list.find((x) => x.name === data.name);
         check(!!old === !!data.edit, "Check staff ID. It must be unique.");
         if (old) Object.assign(old, profile(data));
         else list.push(profile(data));
-        localStorage.setItem("om-demo", JSON.stringify(current));
+        await saveDemo(current);
       } else if (action !== "read") {
         change(current, req);
-        localStorage.setItem("om-demo", JSON.stringify(current));
+        await saveDemo(current);
       }
       s = current;
       u = { name: "Demo", role: "Admin" };
@@ -109,6 +183,13 @@ async function run(action = "read", data = {}) {
       if (res.error) throw Error(res.error);
       ({ s, u, staff } = res);
     }
+    if (action === "staff" && u)
+      check(
+        staff.some(
+          (x) => x.name === data.name && x.profile?.fullname === data.fullname,
+        ),
+        "Could not verify this profile. Please refresh the directory.",
+      );
     dlg.close();
     if (!u) {
       $("#app").innerHTML = "";
@@ -131,16 +212,8 @@ async function run(action = "read", data = {}) {
     render();
     return true;
   } catch (e) {
-    if (dlg.open) {
-      let error = dlg.querySelector('[role="alert"]');
-      if (!error) {
-        error = document.createElement("p");
-        error.setAttribute("role", "alert");
-        dlg.append(error);
-      }
-      error.textContent = e.message;
-      error.scrollIntoView({ block: "nearest" });
-    } else modal("Could not save", "<p>" + esc(e.message) + "</p>");
+    if (dlg.open) formError(e.message);
+    else modal("Could not save", "<p>" + esc(e.message) + "</p>");
     return false;
   } finally {
     busy = false;
@@ -485,37 +558,69 @@ function form(title, fields, old, submit, save = "Save") {
           );
         })
         .join("") +
-      '<button class="primary">' +
+      '<button type="button" class="primary">' +
       save +
       "</button></form>",
   );
-  $("form").onsubmit = async (e) => {
+  const activeForm = dlg.querySelector("form");
+  const saveButton = activeForm.querySelector("button.primary");
+  activeForm.onsubmit = (e) => {
     e.preventDefault();
-    let d = Object.fromEntries(new FormData(e.target));
-    if (d.photo) {
-      if (d.photo.size) {
-        try {
-          let img = await createImageBitmap(d.photo),
-            c = document.createElement("canvas");
-          const scale = Math.min(
-            1,
-            (title.includes("staff") ? 320 : 1600) /
-              Math.max(img.width, img.height),
-          );
-          c.width = Math.max(1, Math.round(img.width * scale));
-          c.height = Math.max(1, Math.round(img.height * scale));
-          const ctx = c.getContext("2d");
-          ctx.fillStyle = "white";
-          ctx.fillRect(0, 0, c.width, c.height);
-          ctx.drawImage(img, 0, 0, c.width, c.height);
-          d.image = c.toDataURL("image/jpeg", 0.86);
-        } catch {
-          return alert("Choose a valid image");
-        }
-      }
-      delete d.photo;
+    saveButton.click();
+  };
+  activeForm.onkeydown = (e) => {
+    if (
+      e.key === "Enter" &&
+      !e.isComposing &&
+      e.target.matches("input:not([type=file])")
+    ) {
+      e.preventDefault();
+      saveButton.click();
     }
-    submit({ ...old, ...d });
+  };
+  saveButton.onclick = async () => {
+    if (!activeForm.checkValidity()) {
+      const field = activeForm.querySelector(":invalid");
+      formError(
+        field.closest("label").firstChild.textContent +
+          " — " +
+          field.validationMessage,
+      );
+      field.focus();
+      return;
+    }
+    saveButton.disabled = true;
+    try {
+      let d = Object.fromEntries(new FormData(activeForm));
+      if (d.photo) {
+        if (d.photo.size) {
+          try {
+            let img = await createImageBitmap(d.photo),
+              c = document.createElement("canvas");
+            const scale = Math.min(
+              1,
+              (title.includes("staff") ? 320 : 1600) /
+                Math.max(img.width, img.height),
+            );
+            c.width = Math.max(1, Math.round(img.width * scale));
+            c.height = Math.max(1, Math.round(img.height * scale));
+            const ctx = c.getContext("2d");
+            ctx.fillStyle = "white";
+            ctx.fillRect(0, 0, c.width, c.height);
+            ctx.drawImage(img, 0, 0, c.width, c.height);
+            d.image = c.toDataURL("image/jpeg", 0.86);
+          } catch {
+            return formError("Choose a valid image or clear the photo field.");
+          }
+        }
+        delete d.photo;
+      }
+      await submit({ ...old, ...d });
+    } catch (error) {
+      formError(error.message);
+    } finally {
+      saveButton.disabled = false;
+    }
   };
 }
 const contact = [
@@ -899,8 +1004,29 @@ function staffForm(i, resume) {
     ],
     { ...x?.profile, name: x?.name, role: x?.role, edit },
     async (d) => {
-      if ((await run("staff", d)) && resume)
+      if (!edit) d.name = d.name.trim();
+      d.fullname = d.fullname.trim();
+      if (!d.name || !d.fullname)
+        return formError("Enter a staff ID and full name.");
+      if (!(await run("staff", d))) return;
+      if (resume && d.status !== "Inactive")
         workEntry(resume, undefined, d.name);
+      else if (resume) {
+        staffTab = 0;
+        render();
+      }
+      const message = document.createElement("p");
+      message.className = "work-note";
+      message.setAttribute("role", "status");
+      message.textContent =
+        d.fullname +
+        " (" +
+        d.name +
+        ") " +
+        (edit ? "updated" : "saved") +
+        (demo ? " in this browser." : " on the server.");
+      if (dlg.open) dlg.querySelector("form").prepend(message);
+      else $(".wrap .toolbar").after(message);
     },
   );
   $("form").elements.name.readOnly = edit;
