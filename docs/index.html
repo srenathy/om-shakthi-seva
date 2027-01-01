@@ -912,6 +912,66 @@ button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
+dialog.login {
+  width: min(420px, 94vw);
+  padding: 26px 32px;
+  border-top: 5px solid #edbb65;
+}
+.login::backdrop {
+  background: #290711aa;
+  backdrop-filter: blur(8px);
+}
+.login .seal {
+  text-align: center;
+  margin-bottom: 6px;
+}
+.login .seal svg {
+  color: #a96918;
+  width: 62px;
+  height: 62px;
+}
+.login h1 {
+  font-size: 24px;
+}
+.login form label {
+  position: relative;
+}
+.login input {
+  padding: 14px;
+  font-size: 16px;
+}
+.login input[name="password"] {
+  padding-right: 52px;
+}
+.login .eye {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  border: 0;
+  padding: 10px;
+  background: none;
+  color: var(--red);
+}
+.login .eye svg {
+  margin: 0;
+}
+.login p {
+  font-size: 13px;
+}
+.practice {
+  padding: 14px;
+  background: #fff5e4;
+  border-radius: 10px;
+}
+.practice p {
+  color: #69533b;
+  margin: 5px 0;
+}
+.rights {
+  display: grid;
+  gap: 13px;
+  padding: 10px 0;
+}
 </style><body>
     <div id="app"></div>
     <dialog></dialog>
@@ -975,21 +1035,97 @@ function initial() {
 function check(v, msg = "Check your entries") {
   if (!v) throw Error(msg);
 }
+const defaults = {
+  Cashier: [0, 1, 2, 3, 4, 5],
+  Priest: [4],
+  Accountant: [1, 2, 6, 7],
+  Manager: [1, 2, 7, 11],
+};
+const optionalPages = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 13];
+function grants(role, custom) {
+  if (role === "Admin") return Array.from({ length: 14 }, (_, i) => i);
+  return Array.isArray(custom)
+    ? optionalPages.filter((i) => custom.includes(i))
+    : defaults[role] || [];
+}
+function publicView(state) {
+  return {
+    settings: { name: state.settings.name },
+    deities: state.deities
+      .filter((x) => !x.hidden)
+      .map(({ name, image, id }) => ({ name, image, id })),
+  };
+}
+function restrict(state, u) {
+  if (u.role === "Admin") return state;
+  const can = (i) => u.permissions.includes(i);
+  state.audit = [];
+  state.attendance = [];
+  state.closings = [];
+  delete state.staff;
+  if (!can(11)) state.salaries = [];
+  if (!can(5)) state.people = [];
+  if (!can(4)) state.bookings = [];
+  if (u.role === "Priest")
+    state.bookings = state.bookings.map(
+      ({ name, service, date, time, status }) => ({
+        name,
+        service,
+        date,
+        time,
+        status,
+      }),
+    );
+  if (!can(0) && !can(3) && !can(4)) delete state.payment;
+  const all = can(7) || can(1) || can(2);
+  state.records = state.records.filter(
+    (r) =>
+      (all ||
+        (r.type === "Expense"
+          ? can(6)
+          : r.type === "Donation"
+            ? can(3)
+            : r.type === "Balance"
+              ? can(4) && u.role !== "Priest"
+              : can(0))) &&
+      (u.role !== "Cashier" || r.user === u.name),
+  );
+  return state;
+}
 function change(
   s,
   { action: a, data: d, version },
   user = "Demo",
   role = "Admin",
+  permissions = grants(role),
 ) {
   check(s.version === version, "Records changed. Refresh and try again.");
+  const required = {
+    Bill: 0,
+    Donation: 3,
+    bookings: 4,
+    Balance: 4,
+    people: 5,
+    Expense: 6,
+    deities: 9,
+    services: 10,
+    approve: 11,
+    cancel: 13,
+  };
   check(
     role === "Admin" ||
-      (role === "Cashier" &&
-        ["Bill", "Donation", "Balance", "people", "bookings"].includes(a)) ||
-      (role === "Accountant" && a === "Expense") ||
-      (role === "Manager" && a === "approve"),
-    "Administrator access required",
+      (Object.hasOwn(required, a) &&
+        permissions.includes(required[a]) &&
+        !(role === "Priest" && required[a] === 4)),
+    "Access denied",
   );
+  if (a === "cancel" && role !== "Admin")
+    check(
+      restrict(structuredClone(s), { role, permissions }).records.some(
+        (r) => r.id === d.id,
+      ),
+      "Access denied",
+    );
   let date = today(),
     id = ++s.version + 100,
     stamp = new Date().toISOString(),
@@ -1233,10 +1369,26 @@ function profile(d) {
     "image",
   ])
     if (typeof d[key] === "string") info[key] = d[key];
+  if (Array.isArray(d.permissions)) {
+    info.permissions = grants(d.role, d.permissions);
+    check(
+      info.permissions.some((i) => i < 13),
+      "Choose at least one screen",
+    );
+  }
   return { name: d.name, role: d.role, profile: info };
 }
 if (typeof module !== "undefined")
-  module.exports = { initial, change, check, roles, profile };
+  module.exports = {
+    initial,
+    change,
+    check,
+    roles,
+    profile,
+    grants,
+    publicView,
+    restrict,
+  };
 
 </script><script>const $ = (q) => document.querySelector(q),
   dlg = $("dialog"),
@@ -1306,6 +1458,7 @@ let s,
   to = today(),
   busy = false;
 function modal(title, body) {
+  dlg.classList.remove("login");
   dlg.innerHTML =
     '<div class="spread"><h2>' +
     title +
@@ -1391,6 +1544,132 @@ function formError(message) {
   error.textContent = message;
   error.scrollIntoView({ block: "nearest" });
 }
+function signIn() {
+  if (u) return go(0);
+  form(
+    "Staff login",
+    [
+      ["name", "Staff ID / Username", "text", 1],
+      ["password", "Password", "password", 1],
+    ],
+    {},
+    (d) => run("login", { name: d.name.trim(), password: d.password }),
+    "Sign in",
+  );
+  const f = dlg.querySelector("form");
+  dlg.classList.add("login");
+  f.elements.name.autocomplete = "username";
+  f.elements.password.autocomplete = "current-password";
+  f.elements.password.insertAdjacentHTML(
+    "afterend",
+    '<button type="button" class="eye" aria-label="Show password">' +
+      icon("eye") +
+      "</button>",
+  );
+  const eye = f.querySelector(".eye");
+  eye.onclick = () => {
+    const hide = f.elements.password.type === "text";
+    f.elements.password.type = hide ? "password" : "text";
+    eye.setAttribute("aria-label", hide ? "Show password" : "Hide password");
+    eye.innerHTML = icon(hide ? "eye" : "eye-off");
+    icons();
+  };
+  f.insertAdjacentHTML(
+    "afterbegin",
+    '<div class="seal">' + logo + "<h1>" + esc(s.settings.name) + "</h1></div>",
+  );
+  f.insertAdjacentHTML(
+    "beforeend",
+    demo
+      ? '<div class="practice"><b>Practice login</b><p>Use <strong>admin</strong> or a saved staff ID with password <strong>demo</strong>. This browser demo is not secure. Use sample data only.</p>' +
+          btn("Fill demo admin", "fillAdmin()", "link") +
+          "</div>"
+      : "<p>Need access or a password reset? Contact your temple administrator.</p>",
+  );
+  icons();
+  f.elements.name.focus();
+}
+function fillAdmin() {
+  const f = dlg.querySelector("form");
+  f.elements.name.value = "admin";
+  f.elements.password.value = "demo";
+}
+function permissionsFor(i) {
+  const account = staff[i];
+  const selected = grants(account.role, account.profile?.permissions);
+  const labels = {
+    0: "Create bills",
+    1: "Dashboard and transactions",
+    2: "Bill history",
+    3: "Donations",
+    4:
+      account.role === "Priest"
+        ? "Booking schedule only"
+        : "Bookings and collections",
+    5: "Devotees",
+    6: "Expenses",
+    7: "Financial reports",
+    9: "Manage deities",
+    10: "Manage poojas and prices",
+    11: "Review and approve salaries",
+    13: "Cancel visible transactions",
+  };
+  modal(
+    "Manage permissions",
+    '<p class="work-note">' +
+      esc(account.name) +
+      " · " +
+      esc(account.role) +
+      '</p><div class="rights">' +
+      optionalPages
+        .map(
+          (n) =>
+            '<label><input type="checkbox" value="' +
+            n +
+            '" ' +
+            (selected.includes(n) ? "checked" : "") +
+            ">" +
+            labels[n] +
+            "</label>",
+        )
+        .join("") +
+      "</div><br>" +
+      btn("Role defaults", "resetGrants(" + i + ")", "link") +
+      btn("Save permissions", "saveGrants(" + i + ")", "primary full"),
+  );
+}
+function resetGrants(i) {
+  const list = grants(staff[i].role);
+  dlg
+    .querySelectorAll("input")
+    .forEach((x) => (x.checked = list.includes(+x.value)));
+}
+async function saveGrants(i) {
+  const x = staff[i];
+  const permissions = Array.from(
+    dlg.querySelectorAll("input:checked"),
+    (el) => +el.value,
+  );
+  if (!permissions.some((n) => n < 13))
+    return formError("Select at least one screen.");
+  if (
+    await run("staff", {
+      ...x.profile,
+      name: x.name,
+      role: x.role,
+      edit: true,
+      permissions,
+    })
+  ) {
+    const msg = document.createElement("p");
+    msg.className = "work-note";
+    msg.textContent =
+      "Permissions saved for " +
+      x.name +
+      ". Sign in again to apply the changes.";
+    $(".wrap .toolbar").after(msg);
+  }
+}
 async function run(action = "read", data = {}) {
   if (busy) return false;
   busy = true;
@@ -1398,7 +1677,26 @@ async function run(action = "read", data = {}) {
     let req = { action, data, version: s?.version };
     if (demo) {
       const current = await loadDemo();
-      if (action === "staff") {
+      if (action === "login") {
+        const row =
+          data.name === "admin"
+            ? { name: "admin", role: "Admin" }
+            : current.staff?.find((x) => x.name === data.name);
+        check(
+          row && row.profile?.status !== "Inactive" && data.password === "demo",
+          "Incorrect practice login or inactive account.",
+        );
+        u = {
+          name: row.name,
+          role: row.role,
+          permissions: grants(row.role, row.profile?.permissions),
+        };
+      } else if (action === "logout") u = null;
+      else if (action === "staff") {
+        check(
+          u?.role === "Admin" && data.name !== "admin",
+          "Use another staff ID. The practice administrator uses admin.",
+        );
         const list = (current.staff ??= []);
         const old = list.find((x) => x.name === data.name);
         check(!!old === !!data.edit, "Check staff ID. It must be unique.");
@@ -1406,12 +1704,11 @@ async function run(action = "read", data = {}) {
         else list.push(profile(data));
         await saveDemo(current);
       } else if (action !== "read") {
-        change(current, req);
+        change(current, req, u.name, u.role, u.permissions);
         await saveDemo(current);
       }
-      s = current;
-      u = { name: "Demo", role: "Admin" };
-      staff = current.staff || [];
+      staff = u?.role === "Admin" ? current.staff || [] : [];
+      s = u ? restrict(current, u) : publicView(current);
     } else {
       let res = await (
         await fetch("/api", {
@@ -1431,24 +1728,24 @@ async function run(action = "read", data = {}) {
         "Could not verify this profile. Please refresh the directory.",
       );
     dlg.close();
+    if (action === "login" || !u) dlg.replaceChildren();
     if (!u) {
-      $("#app").innerHTML = "";
       page = -1;
+      staff = [];
       cart = [];
       person = {};
-      form(
-        "Om Shakthi Seva",
-        [
-          ["name", "Username", "text", 1],
-          ["password", "Password", "password", 1],
-        ],
-        {},
-        (d) => run("login", d),
-        "Sign in",
-      );
-      dlg.querySelector("button").remove();
+      staffTab = 0;
+      mode = "Cash";
+      god = 0;
+      s ??= publicView(initial());
+      render();
+      if (!["read", "logout"].includes(action)) {
+        signIn();
+        formError("Session expired. Sign in again.");
+      }
       return false;
     }
+    if (action === "login") page = names.findIndex((_, i) => allowed(i));
     render();
     return true;
   } catch (e) {
@@ -1459,11 +1756,10 @@ async function run(action = "read", data = {}) {
     busy = false;
   }
 }
-dlg.oncancel = (e) => {
-  if (!u) e.preventDefault();
-};
 function go(i) {
-  page = i === 0 && !allowed(i) ? (u.role === "Priest" ? 4 : 1) : i;
+  if (!u) return signIn();
+  if (i === -1) return run("logout");
+  page = allowed(i) ? i : names.findIndex((_, n) => allowed(n));
   window.scrollTo(0, 0);
   render();
 }
@@ -1473,13 +1769,12 @@ let slideTimer,
 function carousel() {
   const list = s.deities.filter((g) => !g.hidden);
   if (!list.length) {
-    page = 0;
-    return render();
+    list.push(initial().deities[0]);
   }
   slideIndex %= list.length;
   $("#app").innerHTML = `<section class="show" aria-label="Deity slideshow">
  <div class="scene"></div>
- <div class="mast spread"><div class="row">${logo}${esc(s.settings.name)}</div>${btn("Billing & admin", "go(0)", "enter")}</div>
+ <div class="mast spread"><div class="row">${logo}${esc(s.settings.name)}</div>${btn("Billing & admin", "signIn()", "enter")}</div>
  <div class="caption"><div class="ornament">✦</div><h1></h1></div>
  ${
    list.length > 1
@@ -1538,14 +1833,14 @@ function carousel() {
 }
 function render() {
   clearTimeout(slideTimer);
-  if (page === -1) return carousel();
+  if (!u || page === -1) return carousel();
   if (!s.deities.some((g) => g.id === god && !g.hidden))
     god = s.deities.find((g) => !g.hidden)?.id;
   $("#app").innerHTML =
     '<aside><div class="brand">' +
     logo +
     "<div>Om Shakthi<span>Seva</span></div></div>" +
-    btn(icon("images") + "Slideshow", "go(-1)") +
+    btn(icon("log-out") + "Sign out", "run('logout')") +
     names
       .map((n, i) =>
         !allowed(i)
@@ -1562,7 +1857,6 @@ function render() {
             ),
       )
       .join("") +
-    (demo ? "" : btn(icon("log-out") + "Sign out", "run('logout')")) +
     "</aside><main onclick=\"if(!event.target.closest('.mobile'))$('aside').classList.remove('open')\"><header><div class=\"row\">" +
     btn(icon("menu"), "$('aside').classList.toggle('open')", "link mobile") +
     "<h1>" +
@@ -1945,7 +2239,7 @@ function receipt(id) {
       (r.reason ? "CANCELLED · " + esc(r.reason) : "Paid · " + esc(r.user)) +
       "<p>Om Shakthi</p></div><br>" +
       btn("Print / Save PDF", "window.print()", "primary full") +
-      (!r.reason && u.role === "Admin"
+      (!r.reason && allowed(13)
         ? btn("Cancel transaction", "cancelRecord(" + id + ")", "link full")
         : ""),
   );
@@ -2076,21 +2370,11 @@ function search() {
   return '<input type="search" placeholder="Search records" oninput="document.querySelectorAll(\'tbody tr\').forEach(r=>r.hidden=!r.innerText.toLowerCase().includes(this.value.toLowerCase()))">';
 }
 function allowed(i) {
-  return (
-    u.role === "Admin" ||
-    (
-      {
-        Cashier: [0, 1, 2, 3, 4, 5],
-        Priest: [4],
-        Accountant: [1, 2, 6, 7],
-        Manager: [1, 2, 7, 11],
-      }[u.role] || []
-    ).includes(i)
-  );
+  return !!u && u.permissions.includes(i);
 }
 let staffTab = 0;
 function staffPage() {
-  const manager = u.role === "Manager";
+  const manager = u.role !== "Admin";
   const tab = manager ? 2 : staffTab;
   const labels = ["Staff directory", "Attendance", "Salaries"];
   const tabs = manager
@@ -2129,7 +2413,10 @@ function staffPage() {
         esc(role),
         esc(p?.phone),
         esc(p?.status || "Active"),
-        btn("Edit", "staffForm(" + i + ")"),
+        btn("Edit", "staffForm(" + i + ")") +
+          (role === "Admin"
+            ? ""
+            : btn("Permissions", "permissionsFor(" + i + ")")),
       ]),
     );
   else if (tab === 1)
@@ -2181,7 +2468,7 @@ function staffPage() {
     action +
     "</div>" +
     (demo
-      ? "<p>Demo records stay in this browser. Use sample details only. Logins require the server edition.</p>"
+      ? "<p>Demo records stay in this browser. Use sample details only. Practice password for active staff IDs is demo.</p>"
       : "") +
     body +
     "</section>";
@@ -2331,6 +2618,7 @@ function staffForm(i, resume) {
     ],
     { ...x?.profile, name: x?.name, role: x?.role, edit },
     async (d) => {
+      if (edit && x.role !== d.role) delete d.permissions;
       if (!edit) d.name = d.name.trim();
       d.fullname = d.fullname.trim();
       if (!d.name || !d.fullname)
@@ -2559,7 +2847,7 @@ function verifyPayment(d, total, done) {
 }
 function other() {
   if (page === 11) return staffPage();
-  if (u.role === "Priest") {
+  if (u.role === "Priest" && page === 4) {
     $(".wrap").innerHTML =
       '<section class="panel">' +
       search() +

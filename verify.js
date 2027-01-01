@@ -53,6 +53,30 @@ setTimeout(async () => {
       200,
     );
     assert.ok((await post("Donation", { mode: "Cash", amount: 1 })).error);
+    const guest = await post("logout");
+    assert.deepEqual(Object.keys(guest.s).sort(), ["deities", "settings"]);
+    assert.ok((await post("login", { name: "test", password: "wrong" })).error);
+    await post("login", { name: "admin", password });
+    await post("staff", {
+      name: "test",
+      edit: true,
+      role: "Cashier",
+      permissions: [5],
+    });
+    await post("logout");
+    const limited = await post("login", { name: "test", password });
+    assert.deepEqual(limited.u.permissions, [5]);
+    assert.equal(limited.s.records.length, 0);
+    assert.equal(
+      (
+        await post(
+          "Bill",
+          { mode: "Cash", items: [{ service: 0, deity: 0, qty: 1 }] },
+          limited.s.version,
+        )
+      ).error,
+      "Access denied",
+    );
     console.log("Server checks passed");
   } finally {
     child.kill();

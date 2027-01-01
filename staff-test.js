@@ -22,6 +22,8 @@ const { chromium } = require("playwright"),
     const fill = (key, value) => p.fill("[name=" + key + "]", value);
     const save = () => p.click("form button.primary");
     await p.click(".enter");
+    await p.click("text=Fill demo admin");
+    await p.click("dialog button.primary");
     await click("Staff");
     await click("Salaries");
     await click("+ Record salary");
@@ -52,6 +54,8 @@ const { chromium } = require("playwright"),
     await save();
     await p.reload();
     await p.click(".enter");
+    await p.click("text=Fill demo admin");
+    await p.click("dialog button.primary");
     await click("Staff");
     await click("Attendance");
     await p.waitForSelector('td:has-text("Half day")');
@@ -73,6 +77,8 @@ const { chromium } = require("playwright"),
     assert.match(await p.innerText("tbody"), /24,600/);
     await p.reload();
     await p.click(".enter");
+    await p.click("text=Fill demo admin");
+    await p.click("dialog button.primary");
     await click("Expenses");
     assert.equal(await p.locator("tbody tr").count(), 1);
     assert.match(await p.innerText("tbody"), /Bank/);
@@ -83,6 +89,8 @@ const { chromium } = require("playwright"),
     await save();
     await p.reload();
     await p.click(".enter");
+    await p.click("text=Fill demo admin");
+    await p.click("dialog button.primary");
     await p.click(".tile");
     await click("UPI");
     await p.waitForSelector(".scan img");

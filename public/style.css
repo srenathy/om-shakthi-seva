@@ -906,3 +906,63 @@ button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
+dialog.login {
+  width: min(420px, 94vw);
+  padding: 26px 32px;
+  border-top: 5px solid #edbb65;
+}
+.login::backdrop {
+  background: #290711aa;
+  backdrop-filter: blur(8px);
+}
+.login .seal {
+  text-align: center;
+  margin-bottom: 6px;
+}
+.login .seal svg {
+  color: #a96918;
+  width: 62px;
+  height: 62px;
+}
+.login h1 {
+  font-size: 24px;
+}
+.login form label {
+  position: relative;
+}
+.login input {
+  padding: 14px;
+  font-size: 16px;
+}
+.login input[name="password"] {
+  padding-right: 52px;
+}
+.login .eye {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  border: 0;
+  padding: 10px;
+  background: none;
+  color: var(--red);
+}
+.login .eye svg {
+  margin: 0;
+}
+.login p {
+  font-size: 13px;
+}
+.practice {
+  padding: 14px;
+  background: #fff5e4;
+  border-radius: 10px;
+}
+.practice p {
+  color: #69533b;
+  margin: 5px 0;
+}
+.rights {
+  display: grid;
+  gap: 13px;
+  padding: 10px 0;
+}

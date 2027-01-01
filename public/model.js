@@ -45,21 +45,97 @@ function initial() {
 function check(v, msg = "Check your entries") {
   if (!v) throw Error(msg);
 }
+const defaults = {
+  Cashier: [0, 1, 2, 3, 4, 5],
+  Priest: [4],
+  Accountant: [1, 2, 6, 7],
+  Manager: [1, 2, 7, 11],
+};
+const optionalPages = [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 13];
+function grants(role, custom) {
+  if (role === "Admin") return Array.from({ length: 14 }, (_, i) => i);
+  return Array.isArray(custom)
+    ? optionalPages.filter((i) => custom.includes(i))
+    : defaults[role] || [];
+}
+function publicView(state) {
+  return {
+    settings: { name: state.settings.name },
+    deities: state.deities
+      .filter((x) => !x.hidden)
+      .map(({ name, image, id }) => ({ name, image, id })),
+  };
+}
+function restrict(state, u) {
+  if (u.role === "Admin") return state;
+  const can = (i) => u.permissions.includes(i);
+  state.audit = [];
+  state.attendance = [];
+  state.closings = [];
+  delete state.staff;
+  if (!can(11)) state.salaries = [];
+  if (!can(5)) state.people = [];
+  if (!can(4)) state.bookings = [];
+  if (u.role === "Priest")
+    state.bookings = state.bookings.map(
+      ({ name, service, date, time, status }) => ({
+        name,
+        service,
+        date,
+        time,
+        status,
+      }),
+    );
+  if (!can(0) && !can(3) && !can(4)) delete state.payment;
+  const all = can(7) || can(1) || can(2);
+  state.records = state.records.filter(
+    (r) =>
+      (all ||
+        (r.type === "Expense"
+          ? can(6)
+          : r.type === "Donation"
+            ? can(3)
+            : r.type === "Balance"
+              ? can(4) && u.role !== "Priest"
+              : can(0))) &&
+      (u.role !== "Cashier" || r.user === u.name),
+  );
+  return state;
+}
 function change(
   s,
   { action: a, data: d, version },
   user = "Demo",
   role = "Admin",
+  permissions = grants(role),
 ) {
   check(s.version === version, "Records changed. Refresh and try again.");
+  const required = {
+    Bill: 0,
+    Donation: 3,
+    bookings: 4,
+    Balance: 4,
+    people: 5,
+    Expense: 6,
+    deities: 9,
+    services: 10,
+    approve: 11,
+    cancel: 13,
+  };
   check(
     role === "Admin" ||
-      (role === "Cashier" &&
-        ["Bill", "Donation", "Balance", "people", "bookings"].includes(a)) ||
-      (role === "Accountant" && a === "Expense") ||
-      (role === "Manager" && a === "approve"),
-    "Administrator access required",
+      (Object.hasOwn(required, a) &&
+        permissions.includes(required[a]) &&
+        !(role === "Priest" && required[a] === 4)),
+    "Access denied",
   );
+  if (a === "cancel" && role !== "Admin")
+    check(
+      restrict(structuredClone(s), { role, permissions }).records.some(
+        (r) => r.id === d.id,
+      ),
+      "Access denied",
+    );
   let date = today(),
     id = ++s.version + 100,
     stamp = new Date().toISOString(),
@@ -303,7 +379,23 @@ function profile(d) {
     "image",
   ])
     if (typeof d[key] === "string") info[key] = d[key];
+  if (Array.isArray(d.permissions)) {
+    info.permissions = grants(d.role, d.permissions);
+    check(
+      info.permissions.some((i) => i < 13),
+      "Choose at least one screen",
+    );
+  }
   return { name: d.name, role: d.role, profile: info };
 }
 if (typeof module !== "undefined")
-  module.exports = { initial, change, check, roles, profile };
+  module.exports = {
+    initial,
+    change,
+    check,
+    roles,
+    profile,
+    grants,
+    publicView,
+    restrict,
+  };

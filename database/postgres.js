@@ -97,7 +97,7 @@ async function state(req, u) {
     s.audit = await rows("SELECT * FROM audit_log ORDER BY version DESC");
     if (!write) return s;
     const { action: a, data: d } = req;
-    change(s, req, u.name, u.role);
+    change(s, req, u.name, u.role, u.permissions);
     await save(
       c,
       "settings",

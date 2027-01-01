@@ -1,6 +1,6 @@
 # Om Shakthi Seva
 
-For a trial open Om-Shakthi.html in a browser that permits local storage. Use fictitious data. It saves to that browser only, has no password and will lose data if storage is cleared. Rebuild with node bundle.js after installing dependencies.
+For a trial open Om-Shakthi.html in a browser that permits local storage. Use fictitious data. It saves to that browser only, will accept the public practice credentials and will lose data if storage is cleared. Rebuild with node bundle.js after installing dependencies.
 
 ## Server edition
 
@@ -15,7 +15,7 @@ On Windows PowerShell use
     $env:ADMIN_PASSWORD = Read-Host "Choose administrator password"
     npm start
 
-Use a unique password of at least 10 characters. Visit http://localhost:3000 and sign in as admin. Later starts need only npm start. Run one process from the project directory. Restrict network access to trusted devices and use HTTPS for remote access. Sessions last eight hours. The Staff screen creates additional users. Account removal and password recovery currently require database maintenance.
+Use a unique password of at least 10 characters. Visit http://localhost:3000 and select Billing & admin. Sign in as admin using the initial administrator password. Later starts need only npm start. Run one process from the project directory. Restrict network access to trusted devices and use HTTPS for remote access. Sessions last eight hours. The Staff screen creates additional users. Account removal and password recovery currently require database maintenance.
 
 ## Counter setup
 
@@ -48,3 +48,12 @@ Before updating an existing PostgreSQL installation, back up the database and ru
 In Billing & admin → Staff, the username is the permanent staff ID. An administrator can edit profiles, reset passwords, deactivate accounts and mark attendance. Re-entering the same date updates attendance. Record a salary once per employee per month. Admins and managers approve it. Admins mark it paid after an external payout and select the payment method. This records the expense automatically. Review earlier unlinked payments under Expenses. Link matching expenses or create a missing entry only on an open date. Cashiers can collect payments. Accountants enter expenses and review reports. Priests see the booking schedule. Managers review reports and salary approvals. In the demo use fictitious records only.
 
 Under Settings → Payment settings enter the merchant, bank and UPI ID. Upload the actual payment QR, test it in a UPI app and verify the recipient. This is a static image. The software cannot check that the QR matches the typed ID or verify bank transfers. For bills, donations and booking balances select UPI, independently check the bank credit and enter the UTR before confirming. Before a QR is configured manual UPI collection is available. Select Disabled to stop UPI collections.
+
+## Staff login and permissions
+
+The slideshow is public. Only the temple name and visible deity images and labels are served to signed-out visitors. Select Billing & admin to open the staff login.
+
+- In the standalone HTML and GitHub Pages demo use admin and the practice password demo. Active staff IDs use the same practice password. Anyone can open the demo data. Never use real credentials or private information there.
+- On the Node server use the password configured during first startup. Under Staff → Add staff choose a unique staff ID, an individual password and a role. Under Staff → Permissions customize a non-admin account and save. Role defaults can be restored. Editing the role resets its permissions. Account changes invalidate the affected staff sessions.
+- Admin accounts have unrestricted access. Day closing, account administration and temple settings remain admin-only. The salary permission grants review and approval. Financial reports, dashboard and history expose transactions, limited to own entries for cashiers. A priest's booking access is schedule-only.
+- Use Sign out to clear the counter and return to the slideshow before changing staff. Never leave an authenticated browser unattended.

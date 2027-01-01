@@ -34,6 +34,8 @@ const { chromium } = require("playwright"),
         f.getByRole("button", { name, exact: true }).click();
       async function directory() {
         await f.locator(".enter").click();
+        await click("Fill demo admin");
+        await click("Sign in");
         await click("Staff");
       }
       await directory();

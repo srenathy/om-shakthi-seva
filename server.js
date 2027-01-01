@@ -2,7 +2,16 @@ const express = require("express"),
   app = express(),
   { DatabaseSync } = require("node:sqlite"),
   crypto = require("node:crypto"),
-  { initial, change, check, roles, profile } = require("./public/model");
+  {
+    initial,
+    change,
+    check,
+    roles,
+    profile,
+    grants,
+    publicView,
+    restrict,
+  } = require("./public/model");
 const pg = process.env.DATABASE_URL ? require("./database/postgres") : null;
 const db = pg ? null : new DatabaseSync(process.env.DB || "temple.db"),
   sessions = new Map();
@@ -86,8 +95,14 @@ app.post(
             ),
           "Incorrect login",
         );
+        sessions.delete(key);
         key = crypto.randomUUID();
-        u = { name: row.name, role: row.role, until: Date.now() + 8 * 3600000 };
+        u = {
+          name: row.name,
+          role: row.role,
+          permissions: grants(row.role, row.profile?.permissions),
+          until: Date.now() + 8 * 3600000,
+        };
         sessions.set(key, u);
         r.cookie("temple", key, {
           httpOnly: true,
@@ -95,8 +110,20 @@ app.post(
           secure: q.secure || q.get("x-forwarded-proto") === "https",
         });
       }
-      if (action === "logout") sessions.delete(key);
-      if (!sessions.has(key) || u.until < Date.now()) return r.json({});
+      if (action === "logout" || !u || u.until < Date.now()) {
+        sessions.delete(key);
+        if (action === "logout") r.clearCookie("temple");
+        const state = pg ? await pg.state({ action: "read" }, {}) : read();
+        return r.json({ s: publicView(state) });
+      }
+      const account = await findUser(u.name);
+      if (!account || account.profile?.status === "Inactive") {
+        sessions.delete(key);
+        return r.json({});
+      }
+      u.role = account.role;
+      u.permissions = grants(account.role, account.profile?.permissions);
+
       let s;
       if (action === "staff") {
         check(u.role === "Admin");
@@ -136,34 +163,10 @@ app.post(
       }
       s = pg ? await pg.state(q.body, u) : read();
       if (db && !["login", "read", "staff"].includes(action)) {
-        change(s, q.body, u.name, u.role);
+        change(s, q.body, u.name, u.role, u.permissions);
         db.prepare("UPDATE state SET data=?").run(JSON.stringify(s));
       }
-      if (u.role === "Cashier") {
-        s.records = s.records.filter((x) => x.user === u.name);
-        s.audit = [];
-        s.closings = [];
-      }
-      if (u.role !== "Admin") {
-        s.audit = [];
-        s.attendance = [];
-        if (u.role !== "Manager") s.salaries = [];
-        if (u.role === "Priest") {
-          s.records = [];
-          s.closings = [];
-          s.people = [];
-          delete s.payment;
-          s.bookings = s.bookings.map(
-            ({ name, service, date, time, status }) => ({
-              name,
-              service,
-              date,
-              time,
-              status,
-            }),
-          );
-        }
-      }
+      restrict(s, u);
       const staff =
         u.role !== "Admin"
           ? []
